@@ -14,12 +14,40 @@
   python publish.py 1.3.8           # 指定版本
   python publish.py --check         # 只检查发布前条件，不推送
 """
+import datetime
+import hashlib
 import os
 import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GH = os.environ.get("GH_PATH", r"D:\GitHubCLI\bin\gh.exe")
+
+
+def render_notes(ver, zip_path):
+    """把 RELEASE_NOTES_TEMPLATE.md 渲染成实际发布说明（去注释、替换占位符）。"""
+    tpl = os.path.join(HERE, "RELEASE_NOTES_TEMPLATE.md")
+    if not os.path.exists(tpl):
+        return None
+    text = open(tpl, encoding="utf-8").read()
+    idx = text.find("\n## ")
+    if idx != -1:
+        text = text[idx + 1:]
+    sha = ""
+    if os.path.exists(zip_path):
+        h = hashlib.sha256()
+        with open(zip_path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        sha = h.hexdigest()
+    text = (text.replace("{{VERSION}}", ver)
+                .replace("{{DATE}}", datetime.date.today().isoformat())
+                .replace("{{SHA256}}", sha))
+    out = os.path.join(HERE, "release", f"RELEASE_NOTES_v{ver}.md")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return out
 
 
 def run(cmd, **kwargs):
@@ -112,10 +140,12 @@ def main():
         print("警告: 打 tag 失败:", r.stderr[:200])
     run(["git", "push", "origin", tag])
 
-    # 2) 创建草稿 Release（用模板文件作为说明）
+    # 2) 创建草稿 Release（用渲染后的说明文件）
+    notes = render_notes(ver, os.path.join(HERE, zip_path)) or os.path.join(HERE, "RELEASE_NOTES_TEMPLATE.md")
+    print(f"发布说明: {notes}")
     cmd = [GH, "release", "create", tag,
            "--title", f"图片抓取管理器 {tag}",
-           "--notes-file", "RELEASE_NOTES_TEMPLATE.md",
+           "--notes-file", notes,
            "--draft",
            zip_path, sums]
     r = run(cmd)

@@ -1,13 +1,8 @@
-# 图片抓取管理器 v{{VERSION}} — Release Notes 模板
-
-> 用法：把 `{{VERSION}}` / `{{DATE}}` / `{{SHA256}}` 等占位符替换成实际值；
-> 发布时把本文件内容贴到 GitHub Release 的 Description 框。
-> 结构参考了 [restflux/domi](https://github.com/restflux/domi/blob/main/docs/releasing.md)、
-> [shijiecloud/rhost](https://shijiecloud.github.io/rhost/reference/release-notes-template)、
-> [0xfed/DiscImageStudio](https://github.com/0xfed/DiscImageStudio/blob/main/docs/RELEASING.zh-TW.md)
-> 等 GitHub 桌面项目（功能/修复/平台/校验/已知限制），完整清单见 [REFERENCES.md](REFERENCES.md)。
-
----
+<!--
+用法：把 {{VERSION}} / {{DATE}} / {{SHA256}} 等占位符替换成实际值（publish.py 会自动渲染）。
+结构参考了 restflux/domi、shijiecloud/rhost、0xfed/DiscImageStudio 等 GitHub 桌面项目
+（功能/修复/平台/校验/已知限制），完整清单见 REFERENCES.md。
+-->
 
 ## 图片抓取管理器 v{{VERSION}}
 
@@ -17,12 +12,25 @@
 
 一个本地运行的图片/视频截帧管理工具：多平台图源抓取、博主批量抓封面、视频定帧截帧、自动去水印、构图分类整理。免安装绿色版，数据全部本地存储。
 
+### 适配平台与浏览器
+
+| 项目 | 支持情况 |
+|---|---|
+| 操作系统 | **Windows 10 / 11 x64**（仅提供此版本；暂无 macOS / Linux / ARM64 版） |
+| 浏览器 | **Microsoft Edge**（独立应用窗口、抖音/快手采集、辅助登录扫码均依赖 Edge） |
+| 不依赖浏览器 | 手动填入 Cookie / 填写图源 API Key 时无需打开浏览器 |
+| 运行环境 | 无需 Python、yt-dlp 或管理员权限（运行库已打包进 exe） |
+| 未适配 | Windows 7/8、Windows ARM64、macOS、Linux、移动端 |
+
+> 程序不会读取或上传你日常浏览器的数据；独立窗口使用单独的配置目录，与日常 Edge 完全隔离。
+
 ### 本次更新
 
-<!-- 从 CHANGELOG.md 对应版本节摘取，用用户语言，不要整段复制 changelog -->
-- {{新增功能}}
-- {{修复问题}}
-- {{体验改进}}
+- 首次公开版本（v1.3.8）：多平台图源抓取、博主批量、视频截帧、去水印、构图分类
+- 登录凭证管理：辅助登录（Edge 扫码）/ 手动填入 Cookie / 清除，三平台状态可视
+- 首次启动免责声明（免费/合法使用/禁止商用/责任限制/隐私/凭证风险/非官方/AI 辅助开发），勾选后可永久关闭
+- 修复辅助登录写入路径、打包清理逻辑等发布前问题
+- 发布前完成隐私清理：仓库与发布包不含任何个人数据、真实 key 或 Cookie
 
 ### 功能概览
 
@@ -55,8 +63,8 @@ Get-FileHash .\图片抓取管理器-v{{VERSION}}-win-x64.zip -Algorithm SHA256
 
 ### 平台与依赖
 
-- 仅 Windows 10/11 x64
-- 需要 **Microsoft Edge**（独立窗口 + 抖音/快手采集）；未安装会明确报错
+- 仅 **Windows 10/11 x64**（见上方「适配平台与浏览器」）
+- 需要 **Microsoft Edge**（独立窗口、抖音/快手采集、辅助登录扫码）；未安装会明确报错
 - 无需 Python / yt-dlp（已打包）；无需管理员权限
 
 ### 已知限制
@@ -65,7 +73,7 @@ Get-FileHash .\图片抓取管理器-v{{VERSION}}-win-x64.zip -Algorithm SHA256
 - Edge 首次启动可能弹「同步浏览器数据」——这是 Edge 自身行为，点「明白」即可，程序不上传任何数据
 - 智能去水印效果不稳定，可能破坏构图，默认关闭，请先试运行鉴别
 - 抖音/快手平台接口可能变动，届时程序会报错提示，不会静默失败
-- 一键更新需发布者配置 `version.py` 的 `GITHUB_REPO`（当前构建可能未配置）
+- 一键更新检查已启用（仅向 GitHub API 查询最新版本号，2 秒超时、失败静默，不上传任何数据）
 
 ### 隐私与安全
 
