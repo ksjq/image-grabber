@@ -7,7 +7,7 @@
 import threading
 import time
 
-VERSION = "1.4.2"
+VERSION = "1.4.3"
 # 发布时改成你的仓库，例如 "yourname/image-grabber"
 GITHUB_REPO = "ksjq/image-grabber"
 RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"

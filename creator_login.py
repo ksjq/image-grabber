@@ -142,7 +142,7 @@ def run_login(key: str) -> int:
     if hints:
         LAST_ERROR += "\n扫码没成功的话排查一下：" + "；".join(hints[:2])
     print(LAST_ERROR)
-    return browser_env.LOGIN_CANCELLED
+    return browser_env.LOGIN_CANCELLED if cancelled else browser_env.LOGIN_TIMEOUT
 
 
 def main() -> int:

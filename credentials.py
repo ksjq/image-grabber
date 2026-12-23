@@ -150,6 +150,13 @@ def login_async(platform: str) -> dict:
                         "status": "cancelled",
                         "detail": detail or "登录窗口已关闭，本次登录已取消"}
                 return
+            if rc == 3:
+                # 等待超时（窗口可能还开着）→ 与「用户取消」区分开
+                with _state_lock:
+                    LOGIN_STATE[platform] = {
+                        "status": "timeout",
+                        "detail": detail or "等待超时，未检测到登录"}
+                return
             if rc != 0:
                 # 之前失败也报「登录完成」，等于骗用户；这里如实报错
                 with _state_lock:

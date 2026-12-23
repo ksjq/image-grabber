@@ -1133,9 +1133,12 @@ def api_shutdown():
     会被浏览器预检拦截），并校验 Origin。
     """
     origin = (request.headers.get("Origin") or "").strip()
-    if origin and not (origin.startswith("http://127.0.0.1")
-                       or origin.startswith("http://localhost")):
-        return jsonify({"ok": False, "error": "拒绝跨站请求"}), 403
+    if origin:
+        from urllib.parse import urlparse
+        u = urlparse(origin)
+        host = (u.hostname or "").lower()
+        if u.scheme != "http" or host not in ("127.0.0.1", "localhost", "::1"):
+            return jsonify({"ok": False, "error": "拒绝跨站请求"}), 403
     if not (request.is_json or request.data):
         return jsonify({"ok": False, "error": "需要 JSON 请求"}), 400
 

@@ -126,7 +126,7 @@ def main() -> int:
             print("-" * 60)
             print("⏰ 超时，未检测到登录。未修改任何文件。")
             print("提示：可在空闲时重新运行本脚本。")
-            return 2
+            return browser_env.LOGIN_TIMEOUT
     except Exception as exc:
         LAST_ERROR = (f"{type(exc).__name__}: {str(exc)[:300]}"
                       if not isinstance(exc, browser_env.BrowserLaunchError)

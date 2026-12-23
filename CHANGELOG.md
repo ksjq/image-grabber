@@ -1,5 +1,19 @@
 # 更新日志
 
+## [1.4.3] - 2026-12-23
+
+### 修复（发布前复核）
+- **Windows 一键更新会选错主程序**：`updater._find_new_program()` 之前取解压目录里
+  第一个 `.exe`，实测顺序是 `uninst.exe` 在前 → 会把主程序替换成卸载程序。
+  现在优先精确匹配 `图片抓取管理器.exe`，并排除 `安装器.exe` / `uninst.exe`
+- **登录等待超时被误报成「已取消」**：新增 `LOGIN_TIMEOUT` 退出码，超时与用户关窗分开上报
+  （超时状态 `timeout`，关窗状态 `cancelled`）
+- **`/api/shutdown` 的 Origin 校验过宽**：`startswith("http://127.0.0.1")` 会放行
+  `http://127.0.0.1.evil.com` 之类的源 → 改为严格校验 hostname
+- **`make_release.py` 里硬编码了本机 Python 路径**（含个人用户名目录）→ 改为通用命令
+- `make_release.py` 安装器新鲜度检查补充 `browser_env.py` / `runtime_paths.py` 依赖
+- macOS 更新后重启改用 `open <app路径>`（`open -a` 只接受应用名，传路径可能失败）
+
 ## [1.4.2] - 2026-12-23
 
 ### 修复

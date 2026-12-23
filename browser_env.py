@@ -168,6 +168,7 @@ def is_browser_closed(exc: Exception) -> bool:
 LOGIN_OK = 0
 LOGIN_FAILED = 1
 LOGIN_CANCELLED = 2       # 用户关掉了登录浏览器窗口
+LOGIN_TIMEOUT = 3         # 等待超时（窗口还开着但一直没检测到登录）
 
 
 # ------------------------------------------------------------------ 基础工具

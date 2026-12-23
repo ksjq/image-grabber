@@ -220,9 +220,17 @@ def _find_new_program(new_dir: str, tag: str) -> str:
                 return os.path.join(new_dir, name)
         return ""
     if tag.startswith("win"):
+        # 必须先精确匹配主程序：包内还有 安装器.exe / uninst.exe，
+        # os.walk 的第一个 .exe 可能是 uninst.exe（实测顺序如此），
+        # 直接取第一个会把主程序换成卸载程序。
         for root, _dirs, files in os.walk(new_dir):
             for f in files:
-                if f.lower().endswith(".exe"):
+                if f == MAIN_EXE:
+                    return os.path.join(root, f)
+        for root, _dirs, files in os.walk(new_dir):
+            for f in files:
+                if (f.lower().endswith(".exe")
+                        and f not in ("安装器.exe", UNINSTALL_EXE)):
                     return os.path.join(root, f)
         return ""
     # Linux：找可执行文件（优先 image-grabber）
@@ -419,7 +427,7 @@ def _relaunch_posix(target: str, tag: str) -> bool:
     """替换完成后重新启动新版本。"""
     try:
         if tag.startswith("mac"):
-            subprocess.Popen(["open", "-a", target])
+            subprocess.Popen(["open", target])
         else:
             subprocess.Popen([target], cwd=os.path.dirname(target))
         return True

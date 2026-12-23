@@ -140,7 +140,8 @@ def _installer_stale_reason() -> str:
         if not os.path.exists(inst):
             continue
         inst_m = os.path.getmtime(inst)
-        for dep in ("version.py", "installer.py", "uninstaller.py"):
+        for dep in ("version.py", "installer.py", "uninstaller.py",
+                    "browser_env.py", "runtime_paths.py"):
             p = os.path.join(HERE, dep)
             if os.path.exists(p) and os.path.getmtime(p) > inst_m + 1:
                 return f"{exe_name}（{dep} 比它新）"
@@ -148,11 +149,11 @@ def _installer_stale_reason() -> str:
 
 
 INSTALLER_BUILD_CMD = (
-    '"C:/Users/卡手/AppData/Local/Programs/Python/Python314/python.exe" -m PyInstaller '
+    'py -3.14 -m PyInstaller '
     '--onefile --noconsole --name 安装器 --distpath dist --workpath build_inst --specpath . '
     '--hidden-import version --hidden-import tkinter --hidden-import browser_env '
     '--hidden-import runtime_paths --exclude-module selenium installer.py\n'
-    '  "C:/Users/卡手/AppData/Local/Programs/Python/Python314/python.exe" -m PyInstaller '
+    '  py -3.14 -m PyInstaller '
     '--onefile --noconsole --name uninst --distpath dist --workpath build_inst --specpath . '
     '--hidden-import version --hidden-import tkinter '
     '--exclude-module selenium --exclude-module browser_env uninstaller.py'
