@@ -121,8 +121,14 @@ def login_async(platform: str) -> dict:
             return {"ok": False,
                     "reason": "该平台登录已在进行中（登录浏览器还开着，"
                               "先把它关掉或等本次结束后再试）"}
-        LOGIN_STATE[platform] = {"status": "running",
-                                 "detail": f"正在打开 {bname}，请扫码登录…"}
+        detail = f"正在打开 {bname}，请扫码登录…"
+        try:
+            import browser_env as _be
+            if _be.system_proxy_info().get("enabled"):
+                detail += "　⚠ 检测到系统代理已开启，扫码登录建议临时关闭代理（手机需与电脑同一 WiFi）"
+        except Exception:
+            pass
+        LOGIN_STATE[platform] = {"status": "running", "detail": detail}
 
     def _worker():
         try:

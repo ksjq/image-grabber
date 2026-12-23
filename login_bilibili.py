@@ -104,6 +104,9 @@ def main() -> int:
                 if browser_env.is_browser_closed(exc):
                     # 用户把登录窗口关了 → 立刻结束，别空转到超时
                     LAST_ERROR = "登录窗口已关闭，本次登录已取消（可直接再点一次「辅助登录」）"
+                    hints = browser_env.login_risk_hints()
+                    if hints:
+                        LAST_ERROR += "\n扫码没成功的话排查一下：" + "；".join(hints[:2])
                     print(LAST_ERROR)
                     return browser_env.LOGIN_CANCELLED
                 continue  # 页面跳转中，稍后重试

@@ -78,6 +78,49 @@ NO_CHROMIUM_HINT = (
     "    Linux 示例：export IMG_BROWSER_PATH=/usr/bin/google-chrome"
 )
 
+# ---------------------------------------------------------------- 代理状态提示
+#
+# 说明（重要）：
+#   程序自己的 HTTP 请求走 proxy.json / IMG_PROXY（默认直连），而浏览器跟随**系统代理**。
+#   两者出口 IP 不一致时，扫码登录建立的会话 IP 会和采集时的请求 IP 不同 →
+#   平台风控判定「当前请求存在风险，请使用其他登录方式」（快手/抖音常见）。
+#   这里**只做检测与提示，不改浏览器的网络行为**：是否关代理由用户自己决定。
+def system_proxy_info() -> dict:
+    """检测系统代理状态（Windows 读 WinINET 注册表，其它平台读环境变量）。"""
+    if os.name == "nt":
+        try:
+            import winreg
+            key = (r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+                try:
+                    enable = int(winreg.QueryValueEx(k, "ProxyEnable")[0])
+                except FileNotFoundError:
+                    enable = 0
+                try:
+                    server = str(winreg.QueryValueEx(k, "ProxyServer")[0])
+                except FileNotFoundError:
+                    server = ""
+            return {"enabled": bool(enable), "server": server}
+        except Exception:
+            return {"enabled": False, "server": ""}
+    env = (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+           or os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy") or "")
+    return {"enabled": bool(env), "server": env}
+
+
+def login_risk_hints() -> list:
+    """扫码登录被平台风控时的排查提示（按可能性排序）。"""
+    hints = []
+    info = system_proxy_info()
+    if info.get("enabled"):
+        hints.append(
+            f"检测到系统代理已开启（{info.get('server') or '未知'}）："
+            f"扫码会话的出口 IP 会和采集时的请求 IP 不一致，容易被判定为「请求存在风险」，"
+            f"建议扫码登录时临时关闭代理/梯子")
+    hints.append("手机扫码要和电脑连同一个 WiFi（同一出口 IP），别用 4G/流量")
+    hints.append("账号本身可能已被平台风控，可换网络或过段时间再试")
+    return hints
+
 # 找不到浏览器时给前端看的简版提示
 NO_CHROMIUM_SHORT = (
     "未检测到 Chromium 系浏览器：主界面可用（已用系统默认浏览器打开），"
@@ -612,6 +655,8 @@ def status() -> dict:
         "config": {"path": cfg.get("path", ""), "browser": cfg.get("browser", "")},
         "env": ENV_BROWSER_PATH,
         "config_file": CONFIG_FILE,
+        "system_proxy": system_proxy_info(),
+        "login_hints": login_risk_hints(),
     }
     if b and b.get("error"):
         out["error"] = b["error"]

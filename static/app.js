@@ -608,6 +608,21 @@ async function loadCreatorLoginStatus() {
   } catch (e) {}
 }
 
+// ---------- 登录风控提示（只提示，不改浏览器网络行为） ----------
+let loginTipShown = false;
+async function checkLoginTips() {
+  if (loginTipShown) return;
+  try {
+    const d = await api('/api/browser/status');
+    const hints = d.login_hints || [];
+    const box = $('#credLoginTip');
+    if (!box || !hints.length) return;
+    box.innerHTML = '⚠ ' + hints.map(h => `<div>· ${h}</div>`).join('');
+    box.style.display = '';
+    loginTipShown = true;
+  } catch (e) { /* 静默 */ }
+}
+
 // 凭证管理
 async function credLogin(platform) {
   try {
@@ -653,6 +668,7 @@ async function credClear(platform) {
 $('#credRefreshBtn').addEventListener('click', loadCreatorLoginStatus);
 $('#credPanelToggleBtn').addEventListener('click', () => {
   const b = $('#credBody'); b.classList.toggle('hidden');
+  if (!b.classList.contains('hidden')) checkLoginTips();
   $('#credPanelToggleBtn').textContent = b.classList.contains('hidden') ? '管理 ▾' : '收起 ▴';
 });
 $('#credLoginBili').addEventListener('click', () => credLogin('bilibili'));
@@ -1330,3 +1346,4 @@ setInterval(loadFilters, 8000);
 checkVersion();
 initDisclaimer();
 loadBrowserStatus();
+checkLoginTips();

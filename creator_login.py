@@ -138,6 +138,9 @@ def run_login(key: str) -> int:
         LAST_ERROR = "登录窗口已关闭，本次登录已取消（可直接再点一次「辅助登录」）"
     else:
         LAST_ERROR = "等待超时，未检测到登录（浏览器已关闭，可直接再点一次「辅助登录」）"
+    hints = browser_env.login_risk_hints()
+    if hints:
+        LAST_ERROR += "\n扫码没成功的话排查一下：" + "；".join(hints[:2])
     print(LAST_ERROR)
     return browser_env.LOGIN_CANCELLED
 
