@@ -247,6 +247,18 @@ def execute(sql: str, params=()) -> int:
         return cur.lastrowid
 
 
+def execute_rc(sql: str, params=()) -> int:
+    """执行写语句，返回受影响行数。
+
+    用于区分「真的插入了」与「被 OR IGNORE 忽略掉了」——
+    之前黑名单接口无论有没有真插入都记 added += 1，会谎报新增数量。
+    """
+    with _db_lock:
+        cur = get_conn().execute(sql, params)
+        get_conn().commit()
+        return cur.rowcount
+
+
 # ---------------------------------------------------------------- 任务执行
 
 def available_memory_gb() -> float:
@@ -716,7 +728,12 @@ def video_load_async():
 def video_list():
     """列出已缓存的视频。"""
     out = []
-    for fn in os.listdir(VIDEO_CACHE):
+    try:
+        names = os.listdir(VIDEO_CACHE)
+    except OSError:
+        # 缓存目录被删/不可写时不应整页报错，返回空列表即可
+        return jsonify([])
+    for fn in names:
         if fn.endswith(".json"):
             m = _load_video_meta(fn[:-5])
             if m and os.path.exists(_video_file_path(m["vid"])):
@@ -1920,8 +1937,10 @@ def blacklist_add():
         if not w:
             continue
         try:
-            execute("INSERT OR IGNORE INTO blacklist (word, created_at) VALUES (?,?)", (w, now()))
-            added += 1
+            # OR IGNORE 时重复词不会被插入，用受影响行数判断，别把「没插入」也算成新增
+            if execute_rc("INSERT OR IGNORE INTO blacklist (word, created_at) VALUES (?,?)",
+                          (w, now())) > 0:
+                added += 1
         except Exception:
             pass
     return jsonify({"ok": True, "added": added})

@@ -1,5 +1,30 @@
 # 更新日志
 
+## [1.4.1] - 2026-12-23
+
+### 修复
+- **打包版「辅助登录拉不起浏览器」**（v1.3.8 起就存在）：PyInstaller 只把 selenium 的
+  16/335 个模块打进了 exe（`selenium_manager` / `driver_finder` / `common.service`
+  / `edge.webdriver` / `remote.*` / `support.*` 全缺），打包版 `from selenium import webdriver`
+  直接 ImportError → 浏览器永远起不来。改用 `--collect-all selenium` 修好；
+  `make_release.py` 增加闸门：打包前校验 exe 内关键 selenium 模块，缺失就拒绝打包
+- 辅助登录失败不再误报「登录完成」：现在如实显示错误（含 selenium 异常链的根因）与处理建议
+- **一键更新在打包版找不到替换目标**：原来回退到 `__file__` 所在目录，而打包版的
+  `__file__` 是临时解压目录 `_MEIPASS`，不是 exe 所在目录 → 改用
+  `runtime_paths.main_program_path()`
+- 源码模式下点「一键更新」会生成指向不存在 exe 的替换脚本 → 现在明确提示
+  「源码运行模式不支持一键更新」
+- Windows 一键更新现在会一并更新安装目录里的独立卸载程序 `uninst.exe`
+  （否则更新后 uninst.exe 里冻结的版本号对不上）
+- `/api/video/list` 在 `_video_cache` 目录缺失时抛异常导致整个页面 500 → 现在返回空列表
+- 黑名单重复添加同一词时接口谎报「新增 1 个」（`INSERT OR IGNORE` 实际没插入）→ 改用受影响行数计数
+
+### 升级说明
+- 1.4.0 曾在测试阶段分发过，但**从未公开发布**。1.4.1 是面向公众的第一个版本。
+- 从 1.4.0 升级到 1.4.1 建议用**安装器**（安装器会刷新主程序 + uninst.exe + 配置模板）；
+  一键更新也能升（主程序会替换），但 1.4.0 自带的旧更新器不认识 uninst.exe，
+  会留下旧版本的 uninst.exe —— 之后再更新就正常了。
+
 ## [1.4.0] - 2026-12-23
 
 ### 跨平台适配 + 浏览器泛化

@@ -41,6 +41,7 @@ except Exception:
 
 UPDATE_DIR = os.path.join(DATA_DIR, "_updates")
 MAIN_EXE = "图片抓取管理器.exe"
+UNINSTALL_EXE = "uninst.exe"
 
 # Release 资产名规则：image-grabber-v<版本>-<平台>.<扩展>
 _ASSET_RE = re.compile(
@@ -291,16 +292,18 @@ def download_and_apply(info: dict) -> dict:
                 _set("error", 0, "", "更新包里没找到主程序")
                 return
 
-            # 准备替换目标
-            if tag.startswith("win"):
-                target = os.path.join(DATA_DIR, MAIN_EXE)
-                if not os.path.exists(target):
-                    target = os.path.join(HERE, MAIN_EXE)
-            else:
-                try:
-                    target = _rp.main_program_path()
-                except Exception:
-                    target = os.path.abspath(sys.executable)
+            # 准备替换目标：统一用 runtime_paths.main_program_path()
+            # （Windows=exe；macOS=.app 包；Linux=二进制）。
+            # 注意不能用 __file__ 所在目录——打包版里那是 _MEIPASS 临时解压目录。
+            try:
+                frozen = bool(_rp.FROZEN)
+                target = _rp.main_program_path()
+            except Exception:
+                frozen = bool(getattr(sys, "frozen", False))
+                target = os.path.abspath(sys.executable)
+            if not frozen:
+                _set("error", 0, "", "源码运行模式不支持一键更新（只有打包后的程序才能自更新）")
+                return
             if not target or not os.path.exists(target):
                 _set("error", 0, "", "找不到当前程序位置，无法更新")
                 return
@@ -310,7 +313,8 @@ def download_and_apply(info: dict) -> dict:
 
             # Windows：运行中的 exe 不能覆盖自己 → 生成独立 bat，等主程序退出后替换
             if tag.startswith("win"):
-                _make_apply_script(os.path.dirname(target), new_program)
+                new_uninst = os.path.join(new_dir, UNINSTALL_EXE)
+                _make_apply_script(os.path.dirname(target), new_program, new_uninst)
 
             _set("applying", 95, "准备应用更新…")
             _set("ready", 100, "更新包已就绪，程序即将重启完成更新")
@@ -323,12 +327,16 @@ def download_and_apply(info: dict) -> dict:
 
 # ------------------------------------------------------------------ 应用更新
 
-def _make_apply_script(install_dir: str, new_exe: str):
-    """写 bat：等主程序退出 → 备份旧 exe → 覆盖 → 重启（失败自动回滚）。
+def _make_apply_script(install_dir: str, new_exe: str, new_uninst: str = ""):
+    """写 bat：等主程序退出 → 备份 → 覆盖 → 失败回滚 → 重启。
+
+    除主程序外，也一并更新安装目录里的独立卸载程序 uninst.exe
+    （否则更新后 uninst.exe 仍是旧版本，里面冻结的版本号对不上）。
 
     旧 exe 保留为 「图片抓取管理器.exe.old」，用户可手动改回原名回滚。
     """
     cur_exe = os.path.join(install_dir, MAIN_EXE)
+    cur_uninst = os.path.join(install_dir, UNINSTALL_EXE)
     bat = os.path.join(UPDATE_DIR, "apply_update.bat")
     # bat 用 GBK 编码 + CRLF
     lines = [
@@ -341,13 +349,19 @@ def _make_apply_script(install_dir: str, new_exe: str):
         f':wait',
         f'tasklist /FI "IMAGENAME eq {MAIN_EXE}" 2>NUL | find /I "{MAIN_EXE}" >NUL',
         "if not errorlevel 1 (ping -n 2 127.0.0.1 >NUL & goto wait)",
-        # 备份旧 exe
+        # 备份旧文件
         f'if exist "{cur_exe}" move /Y "{cur_exe}" "{cur_exe}.old" >NUL',
+        f'if exist "{cur_uninst}" move /Y "{cur_uninst}" "{cur_uninst}.old" >NUL',
         # 覆盖
         f'copy /Y "{new_exe}" "{cur_exe}" >NUL',
+    ]
+    if new_uninst and os.path.exists(new_uninst):
+        lines.append(f'copy /Y "{new_uninst}" "{cur_uninst}" >NUL')
+    lines += [
         # 覆盖失败 → 立刻回滚
         f'if not exist "{cur_exe}" (',
         f'  if exist "{cur_exe}.old" move /Y "{cur_exe}.old" "{cur_exe}" >NUL',
+        f'  if exist "{cur_uninst}.old" move /Y "{cur_uninst}.old" "{cur_uninst}" >NUL',
         "  echo 更新失败，已回滚到旧版本",
         "  ping -n 3 127.0.0.1 >NUL",
         "  del /F /Q \"%~f0\" >NUL",
