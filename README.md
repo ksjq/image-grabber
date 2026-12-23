@@ -173,4 +173,9 @@ python publish.py            # 创建草稿 Release（不自动公开）
 
 ## License
 
-见 [LICENSE](LICENSE)。（示例：MIT，可按需修改）
+本项目**保留所有权利（All rights reserved）**，不附带 MIT 等开源许可。
+
+- 官方完全免费发布；任何以本项目名义收费的行为均与作者无关
+- 未经作者许可，**禁止商用、转售或用于任何经营性用途**（包括基于本项目的二创与修改版本）
+- 个人非商业使用、学习与测试可自由使用本软件
+- 完整条款见 [DISCLAIMER.md](DISCLAIMER.md)；参考项目清单见 [REFERENCES.md](REFERENCES.md)
