@@ -15,16 +15,21 @@ import os
 import re
 import time
 
+import browser_env
 import runtime_paths as _rp
 HERE = _rp.DATA_DIR
-PROFILE = os.path.join(HERE, "_browser_profile")
 SEARCH_KEYS = ("/aweme/v1/web/search/sug/", "/aweme/v1/web/general/search/single/",
                "/aweme/v1/web/search/item/", "/aweme/v1/web/discover/search/")
 
 
+def profile_dir() -> str:
+    """浏览器 profile 目录（按浏览器分目录；Edge 沿用旧目录保住老用户登录态）。"""
+    return browser_env.profile_dir("_browser_profile")
+
+
 def profile_ok() -> bool:
     for rel in (("Default", "Network", "Cookies"), ("Default", "Cookies")):
-        ck = os.path.join(PROFILE, *rel)
+        ck = os.path.join(profile_dir(), *rel)
         if os.path.exists(ck) and os.path.getsize(ck) > 0:
             return True
     return False
@@ -66,21 +71,21 @@ def resolve_douyin_id(douyin_id: str, timeout: int = 45) -> str | None:
         return None
 
     try:
-        from selenium import webdriver
-        from selenium.webdriver.edge.options import Options
         import creator_capture as cap
     except ImportError:
-        raise RuntimeError("缺少 selenium")
+        raise RuntimeError("缺少 creator_capture 组件")
 
-    options = Options()
-    options.add_argument(f"--user-data-dir={PROFILE}")
-    options.add_argument("--start-maximized")
-    options.add_experimental_option("excludeSwitches", ["enable-automation"])
-    options.add_experimental_option("useAutomationExtension", False)
+    try:
+        browser_env.require_browser("抖音号解析")
+    except browser_env.BrowserUnavailable as e:
+        raise RuntimeError(str(e))
+
+    profile = profile_dir()
+    options = browser_env.make_options(profile=profile, args=["--start-maximized"])
 
     driver = None
     try:
-        driver = webdriver.Edge(options=options)
+        driver = browser_env.make_driver(options=options)
         cap.install_hook(driver, list(SEARCH_KEYS))
         from selenium.webdriver.common.by import By
         # 打开首页，在搜索框逐字输入抖音号——sug（搜索联想）在输入时触发

@@ -199,6 +199,11 @@ textarea.input{resize:vertical}
 .update-banner .ub-link{display:inline-block;margin-top:6px;color:var(--brand);text-decoration:none;font-weight:600}
 .update-banner .ub-link:hover{text-decoration:underline}
 
+/* 浏览器模式提示条（未检测到 Chromium 系时用系统默认浏览器打开） */
+.browser-banner{position:fixed;top:0;left:0;right:0;z-index:9998;padding:8px 14px;background:#eff6ff;border-bottom:1px solid #bfdbfe;color:#1e3a8a;font-size:12px;text-align:center;line-height:1.6}
+.browser-banner .bb-close{margin-left:10px;cursor:pointer;color:#1d4ed8;text-decoration:underline}
+.browser-banner .bb-exit{margin-left:10px;cursor:pointer;color:#b91c1c;text-decoration:underline;font-weight:600}
+
 /* 验证码提示浮层 */
 .captcha-alert{position:fixed;top:20px;left:50%;transform:translateX(-50%);z-index:9999;display:flex;gap:12px;align-items:flex-start;max-width:520px;padding:14px 18px;background:#fffbeb;border:1px solid #fbbf24;border-radius:12px;box-shadow:0 8px 30px #0002}
 .captcha-alert .ca-icon{font-size:24px;flex-shrink:0}

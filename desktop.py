@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""桌面独立窗口模式：后台起 Web 服务 + Edge 应用模式窗口。
+"""桌面独立窗口模式：后台起 Web 服务 + Chromium 系浏览器应用模式窗口。
 
 - 单实例：同一时间只允许一个程序实例，重复双击只聚焦已有窗口，不开第二个
-- 显式使用 Microsoft Edge；未检测到则明确报错退出
-- 关窗退出：用 CDP 检测窗口是否真关闭（Edge 常把 URL 交给已有实例导致 Popen 早退，
+- 浏览器不写死 Edge：自动探测 Edge / Chrome / Chromium / Brave 任一（见 browser_env.py）
+  - 一个 Chromium 系都没装 → 不报错退出，改用系统默认浏览器打开界面，服务保持运行
+- 关窗退出：用 CDP 检测窗口是否真关闭（Chromium 常把 URL 交给已有实例导致 Popen 早退，
   不能只靠 poll() 判断，否则会误杀服务）
 - 保留现有 HTML/JS 前端，无需重写成 Qt
 """
@@ -16,31 +17,11 @@ import threading
 import time
 import urllib.request
 
-_edge_proc = None
+import browser_env
+
+_browser_proc = None
 _server = None
 _LOCK_FILE = None
-
-
-def find_edge() -> str:
-    candidates = []
-    pf = os.environ.get("PROGRAMFILES(X86)", "")
-    pf2 = os.environ.get("PROGRAMFILES", "")
-    la = os.environ.get("LOCALAPPDATA", "")
-    if pf:
-        candidates.append(os.path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"))
-    if pf2:
-        candidates.append(os.path.join(pf2, "Microsoft", "Edge", "Application", "msedge.exe"))
-    if la:
-        candidates.append(os.path.join(la, "Microsoft", "Edge", "Application", "msedge.exe"))
-    for c in candidates:
-        if c and os.path.exists(c):
-            return c
-    try:
-        import shutil
-        p = shutil.which("msedge") or ""
-        return p if p and os.path.exists(p) else ""
-    except Exception:
-        return ""
 
 
 def _prepare_profile(profile: str):
@@ -64,15 +45,15 @@ def _prepare_profile(profile: str):
         print(f"[桌面模式] profile 预处理跳过: {e}")
 
 
-def _no_edge_error():
-    msg = ("未检测到 Microsoft Edge 浏览器。\n\n"
-           "本程序需要 Edge 来显示独立窗口。请先安装 Microsoft Edge，然后重试。")
-    print("[桌面模式] 错误: " + msg.replace("\n", " "))
+def _no_chromium_notice():
+    """没有检测到 Chromium 系浏览器时的提示（不退出程序）。"""
+    msg = browser_env.NO_CHROMIUM_HINT
+    print("[桌面模式] 提示: " + msg.replace("\n", " "))
     try:
         import tkinter as tk
         from tkinter import messagebox
         root = tk.Tk(); root.withdraw()
-        messagebox.showerror("缺少 Microsoft Edge", msg)
+        messagebox.showwarning("未检测到 Chromium 系浏览器", msg)
         root.destroy()
     except Exception:
         pass
@@ -88,22 +69,37 @@ def _port_open(port: int, host: str = "127.0.0.1") -> bool:
 
 
 def _acquire_lock(data_dir: str, port: int = 0) -> bool:
-    """单实例锁：拿到返回 True；已有实例返回 False。端口另存 .app.port（不锁定，可读）。"""
+    """单实例锁：拿到返回 True；已有实例返回 False。端口另存 .app.port（不锁定，可读）。
+
+    Windows 用 msvcrt 文件锁，POSIX 用 fcntl.flock（进程退出自动释放）。
+    """
     global _LOCK_FILE
     lock = os.path.join(data_dir, ".app.lock")
     try:
-        import msvcrt  # Windows 文件锁
-        fh = open(lock, "a+")
-        fh.seek(0)
-        try:
-            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
-            _LOCK_FILE = fh
-            _write_port(data_dir, port)
-            return True
-        except OSError:
-            fh.close()
-            return False
-    except ImportError:
+        if os.name == "nt":
+            import msvcrt  # Windows 文件锁
+            fh = open(lock, "a+")
+            fh.seek(0)
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                _LOCK_FILE = fh
+                _write_port(data_dir, port)
+                return True
+            except OSError:
+                fh.close()
+                return False
+        else:
+            import fcntl  # POSIX 文件锁
+            fh = open(lock, "a+")
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _LOCK_FILE = fh
+                _write_port(data_dir, port)
+                return True
+            except OSError:
+                fh.close()
+                return False
+    except Exception:
         return True
 
 
@@ -124,38 +120,65 @@ def _read_lock_port(data_dir: str) -> int:
         return 0
 
 
-def _release_lock():
+def _release_lock(data_dir: str = ""):
+    """释放单实例锁，并清掉端口文件（进程退出时调用）。"""
+    global _LOCK_FILE
     try:
-        import msvcrt
         if _LOCK_FILE:
-            _LOCK_FILE.seek(0)
-            msvcrt.locking(_LOCK_FILE.fileno(), msvcrt.LK_UNLCK, 1)
-            _LOCK_FILE.close()
+            if os.name == "nt":
+                import msvcrt
+                _LOCK_FILE.seek(0)
+                try:
+                    msvcrt.locking(_LOCK_FILE.fileno(), msvcrt.LK_UNLCK, 1)
+                except Exception:
+                    pass
+            else:
+                import fcntl
+                try:
+                    fcntl.flock(_LOCK_FILE.fileno(), fcntl.LOCK_UN)
+                except Exception:
+                    pass
+            try:
+                _LOCK_FILE.close()
+            except Exception:
+                pass
+            _LOCK_FILE = None
     except Exception:
         pass
+    if data_dir:
+        try:
+            p = os.path.join(data_dir, ".app.port")
+            if os.path.exists(p):
+                os.remove(p)
+        except Exception:
+            pass
+
+
+def _free_port() -> int:
+    """找一个空闲的本地端口（CDP 调试端口，避免固定端口被占导致关窗检测失效）。"""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            return int(s.getsockname()[1])
+    except Exception:
+        return 19222
+
+
+def _window_profile() -> str:
+    """独立窗口的浏览器 profile 目录（按浏览器分目录，避免互相重置）。"""
+    return browser_env.profile_dir("_app_window_profile")
 
 
 def _focus_existing(port: int):
-    """已有实例：用 Edge 再开一次同一 URL（会聚焦已有标签/窗口），然后退出。"""
-    edge = find_edge()
-    if edge:
-        try:
-            subprocess.Popen([edge, f"--app=http://127.0.0.1:{port}/",
-                              "--no-first-run", "--no-default-browser-check"])
-        except Exception:
-            pass
-    try:
-        import tkinter as tk
-        from tkinter import messagebox
-        root = tk.Tk(); root.withdraw()
-        messagebox.showinfo("已在运行", "程序已经在运行，已为你打开窗口。")
-        root.destroy()
-    except Exception:
-        pass
+    """已有实例：再打开一次同一 URL（会聚焦已有窗口），然后退出。"""
+    url = f"http://127.0.0.1:{port}/"
+    proc, b = browser_env.launch_app_window(url, _window_profile(), _free_port())
+    if not b:
+        browser_env.open_default_browser(url)
 
 
 def _cdp_window_alive(debug_port: int) -> bool:
-    """通过 CDP 判断该 Edge 实例是否还有页面（窗口）。"""
+    """通过 CDP 判断该浏览器实例是否还有页面（窗口）。"""
     try:
         d = json.loads(urllib.request.urlopen(
             f"http://127.0.0.1:{debug_port}/json/list", timeout=1).read())
@@ -165,14 +188,32 @@ def _cdp_window_alive(debug_port: int) -> bool:
         return False
 
 
-def run(flask_app, host: str, port: int, data_dir: str):
-    """阻塞运行：单实例检查 → 起服务 → 开 Edge 窗口 → 等窗口关闭 → 退出。"""
-    global _edge_proc, _server
+def _keep_serving(data_dir: str):
+    """没有独立窗口时（系统浏览器回退）：服务保持运行，等用户从界面退出。
 
-    edge = find_edge()
-    if not edge:
-        _no_edge_error()
-        return
+    macOS 的 .app 没有控制台，Ctrl+C 不可用，所以界面里提供了「退出程序」按钮
+    （调用 /api/shutdown）。
+    """
+    print("[桌面模式] 服务保持运行中（可在界面右上角点「退出程序」结束）")
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            _server.shutdown()
+        except Exception:
+            pass
+        _release_lock(data_dir)
+        print("[桌面模式] 服务已停止")
+
+
+def run(flask_app, host: str, port: int, data_dir: str):
+    """阻塞运行：单实例检查 → 起服务 → 开独立窗口 → 等窗口关闭 → 退出。"""
+    global _browser_proc, _server
+
+    browser = browser_env.detect()
 
     # 先拿单实例锁：拿不到说明本程序已在跑 → 读它记录的实际端口并聚焦
     if not _acquire_lock(data_dir, port):
@@ -190,7 +231,7 @@ def run(flask_app, host: str, port: int, data_dir: str):
                 break
         else:
             print("[桌面模式] 连续端口都被占用，启动失败")
-            _release_lock()
+            _release_lock(data_dir)
             return
         print(f"[桌面模式] 改用端口 {port}")
 
@@ -198,7 +239,7 @@ def run(flask_app, host: str, port: int, data_dir: str):
         _server = make_server(host, port, flask_app, threaded=True)
     except OSError as e:
         print(f"[桌面模式] 端口 {port} 绑定失败: {e}")
-        _release_lock()
+        _release_lock(data_dir)
         return
     threading.Thread(target=_server.serve_forever, daemon=True).start()
     # 端口可能已换，更新端口文件供下次双击聚焦
@@ -207,35 +248,34 @@ def run(flask_app, host: str, port: int, data_dir: str):
     url = f"http://{host}:{port}/"
     print(f"[桌面模式] 服务已启动 {url}")
 
-    profile = os.path.join(data_dir, "_app_window_profile")
+    profile = _window_profile()
     try:
         os.makedirs(profile, exist_ok=True)
     except Exception:
         profile = os.path.join(data_dir, "_app_win")
     _prepare_profile(profile)
 
-    # 固定调试端口：单实例下不会冲突，用于可靠判断窗口是否关闭
-    debug_port = 19222
-    args = [
-        edge,
-        f"--app={url}",
-        f"--user-data-dir={profile}",
-        f"--remote-debugging-port={debug_port}",
-        "--window-size=1360,860",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-sync",
-        "--disable-signin-promo",
-        "--disable-features=Translate,msEdgeSplitScreen,msEdgeSigninPromo,"
-        "msEdgeSyncPromo,SigninInterceptBubble,EdgeSigninInProduct",
-    ]
-    try:
-        _edge_proc = subprocess.Popen(args)
-        print("[桌面模式] 已打开独立窗口（Edge）")
-    except Exception as e:
-        print(f"[桌面模式] 启动窗口失败: {e}")
-        _no_edge_error()
+    # 没有 Chromium 系浏览器：不报错退出，改用系统默认浏览器打开，界面照常可用
+    if not browser or not browser.get("path"):
+        browser_env.set_mode("default")
+        _no_chromium_notice()
+        browser_env.open_default_browser(url)
+        _keep_serving(data_dir)
         return
+
+    # CDP 调试端口：动态挑一个空闲端口（固定端口被占会导致关窗检测失效）
+    debug_port = _free_port()
+    proc, b = browser_env.launch_app_window(url, profile, debug_port)
+    if not proc:
+        browser_env.set_mode("default")
+        print("[桌面模式] 启动窗口失败: 回退到系统默认浏览器")
+        browser_env.open_default_browser(url)
+        _keep_serving(data_dir)
+        return
+
+    browser_env.set_mode("app")
+    _browser_proc = proc
+    print(f"[桌面模式] 已打开独立窗口（{b.get('name') or '浏览器'}）")
 
     # 等窗口关闭：先给 CDP 端口时间起来；再同时看 CDP 页面 + 进程
     # 关键：Popen 进程常早退（URL 交给已有实例），不能只看 poll()，否则误杀服务
@@ -253,9 +293,9 @@ def run(flask_app, host: str, port: int, data_dir: str):
             time.sleep(1.0)
     else:
         # CDP 不可用：进程常驻才算数；Popen 早退也保持服务常驻（不自杀）
-        while _edge_proc.poll() is None:
+        while _browser_proc.poll() is None:
             time.sleep(1.0)
-        print("[桌面模式] Edge 进程已退出，保持服务常驻（可手动关闭）")
+        print("[桌面模式] 浏览器进程已退出，保持服务常驻（可手动关闭）")
         try:
             while True:
                 time.sleep(1)
@@ -263,12 +303,12 @@ def run(flask_app, host: str, port: int, data_dir: str):
             pass
 
     try:
-        _edge_proc.terminate()
+        _browser_proc.terminate()
     except Exception:
         pass
     try:
         _server.shutdown()
     except Exception:
         pass
-    _release_lock()
+    _release_lock(data_dir)
     print("[桌面模式] 窗口已关闭，程序退出")

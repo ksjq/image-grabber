@@ -42,20 +42,17 @@ def stop_main_exe():
     time.sleep(1.0)
 
 
-def edge_available():
-    """检测 Edge 是否存在（独立窗口 + 抖音/快手采集需要）。"""
-    import os as _os
-    pf = _os.environ.get("PROGRAMFILES(X86)", "")
-    pf2 = _os.environ.get("PROGRAMFILES", "")
-    la = _os.environ.get("LOCALAPPDATA", "")
-    for p in (
-        _os.path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
-        _os.path.join(pf2, "Microsoft", "Edge", "Application", "msedge.exe"),
-        _os.path.join(la, "Microsoft", "Edge", "Application", "msedge.exe"),
-    ):
-        if p and _os.path.exists(p):
-            return True
-    return False
+def chromium_available():
+    """检测本机是否有可用的 Chromium 系浏览器（Edge/Chrome/Chromium/Brave）。
+
+    独立窗口与抖音/快手/B站采集都需要 Chromium 系浏览器；
+    都没有时程序会自动改用系统浏览器打开主界面（功能不受影响）。
+    """
+    try:
+        import browser_env
+        return bool(browser_env.available())
+    except Exception:
+        return False
 POINTER_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), APP_NAME)
 POINTER_FILE = os.path.join(POINTER_DIR, "install_location.txt")
 UNINSTALL_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ImageGrabber"
@@ -348,12 +345,12 @@ class InstallerApp:
             self._refresh()
             self.lbl_result.config(
                 text=f"✓ 安装完成：{exe_dst}\n双击即弹出独立窗口（无地址栏）", fg="#059669")
-            edge_note = ("独立窗口已就绪。" if edge_available() else
-                         "未检测到 Edge：程序会自动改用系统浏览器打开（功能不受影响）。")
+            browser_note = ("独立窗口已就绪。" if chromium_available() else
+                            "未检测到 Chromium 系浏览器：程序会自动改用系统浏览器打开（主界面功能不受影响）。")
             messagebox.showinfo("完成",
                 f"安装完成！\n\n{exe_dst}\n\n"
-                f"双击桌面快捷方式即弹出独立应用窗口。\n{edge_note}\n\n"
-                "提示：抖音/快手博主批量需要 Edge 登录态。")
+                f"双击桌面快捷方式即弹出独立应用窗口。\n{browser_note}\n\n"
+                "提示：抖音/快手/B站博主批量需要 Chromium 系浏览器（Edge/Chrome/Chromium/Brave 任一）。")
         except Exception as e:
             self.hide_progress()
             messagebox.showerror("安装失败", str(e))

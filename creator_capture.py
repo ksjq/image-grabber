@@ -2,11 +2,13 @@
 # -*- coding: utf-8 -*-
 """浏览器网络响应捕获（CDP 注入 JS 钩子）
 
-新版 Edge/Selenium 不支持 get_log("performance")，改用最稳的方式：
+新版 Chromium / Selenium 不支持 get_log("performance")，改用最稳的方式：
 页面加载前注入 JS，劫持 fetch 和 XMLHttpRequest，
 把匹配的接口响应 JSON 存到 window.__captured，滚动后统一读取。
 
 这比 CDP 事件订阅简单可靠，且对 fetch/XHR 两种请求都有效。
+注：CDP 是 Chromium 私有协议，Edge / Chrome / Chromium / Brave 都支持，
+Firefox / Safari 不作为自动化后端。
 """
 import os
 
@@ -96,6 +98,16 @@ def profile_logged_in(profile_dir: str, platform: str) -> bool:
                     os.remove(tmp)
                 except OSError:
                     pass
+    return False
+
+
+def profile_logged_in_any(profile_dirs, platform: str) -> bool:
+    """检查多个 profile 目录里是否有该平台的登录 cookie（任一命中即可）。"""
+    if isinstance(profile_dirs, (str, bytes)):
+        profile_dirs = [profile_dirs]
+    for d in profile_dirs:
+        if d and profile_logged_in(d, platform):
+            return True
     return False
 
 

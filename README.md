@@ -14,7 +14,7 @@
 - **关键词多词条匹配**：任一命中 / 全部命中 / 模糊片段（模糊有误抓风险，界面已标注）
 - 待选帧放大筛选（滚轮缩放）、自动去水印（默认关闭）、平台专属/通用策略链
 - 开屏免责声明（可勾选永久关闭）
-- **登录凭证管理**：辅助登录（打开 Edge 扫码）+ 手动填入 Cookie，B站/抖音/快手状态一目了然（凭证风险自行承担）
+- **登录凭证管理**：辅助登录（打开浏览器扫码）+ 手动填入 Cookie，B站/抖音/快手状态一目了然（凭证风险自行承担）
 
 ### 抓取图片待选流程
 
@@ -35,6 +35,31 @@
 
 作者模式不受此选项影响。
 
+## 支持平台与浏览器
+
+| 操作系统 | 支持情况 | 安装包 |
+|---|---|---|
+| **Windows 10 / 11 x64** | ✅ 完整支持（安装器 + 绿色版） | `image-grabber-vX.Y.Z-win-x64.zip` |
+| **macOS 12+ · Intel x64** | ✅ 支持 | `image-grabber-vX.Y.Z-mac-x64.zip` |
+| **macOS 12+ · Apple Silicon arm64** | ✅ 支持 | `image-grabber-vX.Y.Z-mac-arm64.zip` |
+| **Linux x64**（Ubuntu 22.04+ / Debian 12+ 等） | ✅ 支持 | `image-grabber-vX.Y.Z-linux-x64.tar.gz` |
+| Windows 7/8、Windows ARM64、Linux arm64、移动端 | ❌ 未适配 | — |
+
+| 浏览器 | 要求 |
+|---|---|
+| **独立窗口 / 辅助登录 / 博主采集** | 需要本机装有 **Chrome / Edge / Chromium / Brave 任一**（Chromium 系）；程序自动探测，**不强制 Edge** |
+| **只使用主界面**（图库 / 抓图 / 截帧 / 去水印） | **不需要浏览器**：没有 Chromium 系时程序会用系统默认浏览器打开界面，功能不受影响 |
+
+- 程序**不捆绑任何浏览器**，安装包体积不受影响。
+- 想手动指定浏览器：设置环境变量 `IMG_BROWSER_PATH` 指向浏览器可执行文件，
+  或在界面「登录凭证 → 管理 → 浏览器」下拉框里选。
+
+| 环境变量 | 作用 |
+|---|---|
+| `IMG_BROWSER_PATH` | 指定浏览器可执行文件路径（优先于自动探测） |
+| `IMG_DATA_DIR` | 指定数据目录（数据库 / 图库 / 配置 / 登录态） |
+| `IMG_PORTABLE=1` | 便携模式：数据放程序同级目录 |
+
 ## 一键安装（Windows）
 
 1. 到 [Releases](../../releases) 下载最新版 `image-grabber-vX.Y.Z-win-x64.zip`
@@ -42,7 +67,21 @@
 3. 双击 **`安装器.exe`** → 选择安装目录（可改）→ 点「安装」
 4. 安装器会自动创建桌面和开始菜单快捷方式，并注册到「设置 → 应用」
 5. **双击快捷方式即弹出独立应用窗口**（无地址栏、无标签页，像原生软件），关闭窗口即退出
-   - 未安装 Microsoft Edge 时会明确报错提示安装（独立窗口与抖音/快手采集都需要 Edge）
+   - 没有 Chromium 系浏览器时，会改用系统默认浏览器打开界面（主界面功能不受影响）
+
+### macOS
+
+1. 下载 `image-grabber-vX.Y.Z-mac-arm64.zip`（M 系列芯片）或 `-mac-x64.zip`（Intel）
+2. 解压得到 **`图片抓取管理器.app`**，拖进「应用程序」文件夹
+3. 首次打开若提示「无法验证开发者」，**右键点「图片抓取管理器」→ 打开** 再点一次「打开」；
+   或在终端执行 `xattr -dr com.apple.quarantine "/Applications/图片抓取管理器.app"`
+   （本程序没有苹果开发者证书签名，这是个人项目的常态，不是程序损坏）
+
+### Linux
+
+1. 下载 `image-grabber-vX.Y.Z-linux-x64.tar.gz`
+2. 解压后进入目录执行 `sh install.sh`（装到 `~/.local`，**不需要 root**）
+3. 之后可用 `image-grabber` 启动，或从桌面菜单点「图片抓取管理器」
 
 ### 重复安装 / 版本更新
 
@@ -67,13 +106,29 @@
 
 ### 校验下载（可选但推荐）
 
-每个 Release 都附带 `SHA256SUMS.txt`：
+每个 Release 都附带 `SHA256SUMS.txt`（每行是 `哈希␣␣文件名`）：
 
 ```powershell
-Get-FileHash .\图片抓取管理器.exe -Algorithm SHA256
+Get-FileHash .\image-grabber-vX.Y.Z-win-x64.zip -Algorithm SHA256
 ```
 
-把结果和 `SHA256SUMS.txt` 里的值对比，一致才说明文件没被篡改。
+```bash
+sha256sum image-grabber-vX.Y.Z-linux-x64.tar.gz
+```
+
+把结果和 `SHA256SUMS.txt` 里对应文件名的值对比，一致才说明文件没被篡改。
+
+## 数据位置
+
+| 平台 | 数据目录（数据库 / 图库 / 配置 / 浏览器登录态） |
+|---|---|
+| Windows | 程序（exe）同级目录 —— 与旧版本一致，老用户数据原地保留 |
+| macOS | `~/Library/Application Support/图片抓取管理器` |
+| Linux | `~/.local/share/image-grabber` |
+
+可用 `IMG_DATA_DIR` 覆盖，或 `IMG_PORTABLE=1` 改成程序同级（便携模式）。
+
+> macOS 的 `.app` 包内目录不可写且每次更新都会被整体替换，所以数据不能放在那里。
 
 ## 版本更新
 
@@ -81,10 +136,12 @@ Get-FileHash .\图片抓取管理器.exe -Algorithm SHA256
 
 发现新版本时侧栏出现提示条，有两种更新方式：
 
-- **一键更新**：点「一键更新」→ 自动下载 zip → 校验 SHA256 → 解压 → 生成替换脚本 → 点「完成更新并重启」→ 程序退出、自动覆盖 exe 并重启
-- **手动下载**：点「手动下载」去 Releases 页面，下载后双击安装器升级
+- **一键更新**：点「一键更新」→ 自动下载**当前平台对应的**安装包 → 校验 SHA256 → 解压 → 替换程序 → 点「完成更新并重启」
+  - Windows：用独立 bat 脚本等主程序退出后覆盖 exe，覆盖失败自动回滚
+  - macOS / Linux：用原子替换把旧版本挪成 `.old` 再放新版本（运行中的旧进程不受影响），需要回滚时把 `.old` 改回原名即可
+- **手动下载**：点「手动下载」去 Releases 页面，下载对应平台的包
 
-**你的数据不会丢**：图库、数据库、配置都在 exe 同级目录，更新只替换 exe 本体。
+**你的数据不会丢**：更新只替换程序本体，不动数据库、图库、配置与登录态。
 
 > ⚠️ **发布者必读**：一键更新需要在 `version.py` 里把 `GITHUB_REPO` 改成你的仓库（`用户名/仓库名`），且 Release 里要上传 `xxx.zip` 和 `SHA256SUMS.txt`（用 `python make_release.py` 生成）。未配置时更新检测会优雅降级，只显示版本号、不提示更新。
 
@@ -93,9 +150,9 @@ Get-FileHash .\图片抓取管理器.exe -Algorithm SHA256
 ## 首次配置（可选）
 
 - **B站高画质**：需要在界面点「登录」生成 cookie（或设置环境变量 `IMG_BILIBILI_COOKIE`）
-- **抖音/快手博主批量**：双击 `抖音登录.bat` / `快手登录.bat`（源码版）或在界面按提示登录，登录态保存在本地
-- **海外图源代理**：编辑 exe 同级的 `proxy.json`（留空则直连，国内平台不受影响）
-- **图源 API key**：编辑 exe 同级的 `api_keys.json`（留空则跳过对应图源）
+- **抖音/快手博主批量**：在界面「登录凭证 → 辅助登录」扫码登录，登录态保存在本地
+- **海外图源代理**：编辑数据目录下的 `proxy.json`（留空则直连，国内平台不受影响）
+- **图源 API key**：编辑数据目录下的 `api_keys.json`（留空则跳过对应图源）
 
 > 这些配置文件首次运行自动生成空模板。**不要把你填了 key/cookie 的配置文件提交到公开仓库。**
 
@@ -108,34 +165,44 @@ python app.py
 
 然后访问 `http://127.0.0.1:5000`。
 
-## 自己打包 exe
+## 自己打包
 
 ```bash
 pip install pyinstaller
-python build.py
+python build.py              # 产物在 dist/
+python make_release.py       # 打当前平台的发布包到 release/
 ```
 
-产物在 `dist/`。打包脚本只打包代码和空配置模板，不含任何个人数据。
+各平台要在对应系统上构建：
+
+| 平台 | 打包命令 | 产物 |
+|---|---|---|
+| Windows | `python build.py` → `python make_release.py` | `dist/图片抓取管理器.exe` → `release/image-grabber-vX.Y.Z-win-x64.zip` |
+| macOS | `python build.py` → `python make_release.py --platform mac --arch arm64` | `dist/图片抓取管理器.app` → `release/image-grabber-vX.Y.Z-mac-arm64.zip` |
+| Linux | `python build.py` → `python make_release.py --platform linux` | `dist/image-grabber` → `release/image-grabber-vX.Y.Z-linux-x64.tar.gz` |
+
+打包脚本只打包代码和空配置模板，不含任何个人数据，也**不捆绑浏览器**。
 
 ## 已知问题与免责声明
 
-### Edge 首次启动的"同步浏览器数据"提示
+### 浏览器首次启动的"同步浏览器数据"提示
 
-程序以 Edge 应用模式打开独立窗口。当你的 Windows 登录了 Microsoft 账号时，Edge 可能会**自行弹出"正在同步你的浏览数据"提示**——这是 Microsoft Edge 自身的行为（系统账号自动登录），并非本程序收集或上传任何数据。
+程序用 Chromium 系浏览器的应用模式打开独立窗口。如果你的系统账号会自动登录浏览器（例如 Windows 上的 Microsoft 账号），浏览器可能会**自行弹出"正在同步你的浏览数据"提示**——这是**浏览器自身的行为**，并非本程序收集或上传任何数据。
 
-- 程序已通过启动参数（`--disable-sync`）和独立配置目录尽力抑制该提示，但**无法保证 100% 不出现**（微软从浏览器层强制触发，命令行无法完全关闭）。
+- 程序已通过启动参数（`--disable-sync`）和独立配置目录尽力抑制该提示，但**无法保证 100% 不出现**（部分浏览器会从自身账号层强制触发，命令行无法完全关闭）。
 - 出现时直接点「明白」或关闭即可，**不影响程序功能**。
-- 本程序**不读取、不上传、不存储**你的 Edge 账号/同步数据；独立窗口使用单独的配置目录，与你的日常浏览器完全隔离。
+- 本程序**不读取、不上传、不存储**你的浏览器账号/同步数据；独立窗口使用单独的配置目录，与你的日常浏览器完全隔离。
 - 抖音/快手抓取用的是另一个独立登录配置（`_browser_profile`），需你本人扫码登录，同样只存本地。
 
 ### 验证码
 
-抖音快捷搜索/批量抓取偶尔触发平台验证码。此时界面会弹出"需要完成验证码"提示，请在自动打开的 Edge 窗口中手动完成滑块/短信验证，程序会自动继续。
+抖音快捷搜索/批量抓取偶尔触发平台验证码。此时界面会弹出"需要完成验证码"提示，请在自动打开的浏览器窗口中手动完成滑块/短信验证，程序会自动继续。
 
 ### 平台适配
 
-- 当前仅提供 **Windows 64 位**版本（Win10/11）
-- 抖音/快手博主批量依赖 **Microsoft Edge**（未安装会明确报错）
+- 支持 Windows 10/11 x64、macOS 12+（Intel / Apple Silicon）、Linux x64
+- 独立窗口与博主采集需要 **Chromium 系浏览器**（Chrome / Edge / Chromium / Brave 任一）；
+  没有时主界面仍可用（回退系统默认浏览器），自动化功能会给出明确提示而不是崩溃
 - 平台接口可能随官方改版失效，届时程序会报错提示，不会静默失败
 
 ## 发布模板（维护者）

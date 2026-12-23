@@ -20,7 +20,7 @@ def raise_captcha(platform: str, reason: str = ""):
     with _lock:
         _state["needed"] = True
         _state["platform"] = platform
-        _state["reason"] = reason or "请在打开的 Edge 浏览器中完成滑块/短信验证码，完成后程序会自动继续。"
+        _state["reason"] = reason or "请在打开的浏览器中完成滑块/短信验证码，完成后程序会自动继续。"
         _state["since"] = time.time()
 
 

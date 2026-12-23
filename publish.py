@@ -60,7 +60,20 @@ def version():
         import version as v
         return v.VERSION, v.GITHUB_REPO
     except Exception:
-        return "1.3.8", "YOUR_USERNAME/YOUR_REPO"
+        return "1.4.0", "YOUR_USERNAME/YOUR_REPO"
+
+
+def find_assets(ver: str) -> list:
+    """当前版本的所有平台发布包（资产名必须是 ASCII）。"""
+    rel = os.path.join(HERE, "release")
+    if not os.path.isdir(rel):
+        return []
+    out = []
+    prefix = f"image-grabber-v{ver}-"
+    for f in sorted(os.listdir(rel)):
+        if f.startswith(prefix) and (f.endswith(".zip") or f.endswith(".tar.gz")):
+            out.append(os.path.join(rel, f))
+    return out
 
 
 def check(ver, repo):
@@ -90,14 +103,17 @@ def check(ver, repo):
         print("✗ GitHub CLI 未登录（先运行 gh auth login）")
         ok = False
 
-    # 发布资产
-    zip_path = os.path.join(HERE, "release", f"image-grabber-v{ver}-win-x64.zip")
-    sums = os.path.join(HERE, "release", "SHA256SUMS.txt")
-    if os.path.exists(zip_path):
-        print(f"✓ 发布包: {os.path.getsize(zip_path)/1024/1024:.1f} MB")
+    # 发布资产：当前版本的所有平台包 + SHA256SUMS.txt
+    assets = find_assets(ver)
+    if assets:
+        for p in assets:
+            print(f"✓ 发布包: {os.path.basename(p)} "
+                  f"({os.path.getsize(p)/1024/1024:.1f} MB)")
     else:
-        print(f"✗ 缺少发布包: {zip_path}（先运行 python make_release.py）")
+        print(f"✗ 缺少发布包: release/image-grabber-v{ver}-<平台>.<zip|tar.gz>")
+        print("  （先在对应系统上运行 python build.py && python make_release.py）")
         ok = False
+    sums = os.path.join(HERE, "release", "SHA256SUMS.txt")
     if os.path.exists(sums):
         print("✓ SHA256SUMS.txt")
     else:
@@ -127,7 +143,7 @@ def main():
         return 1
 
     tag = f"v{ver}"
-    zip_path = os.path.join("release", f"image-grabber-v{ver}-win-x64.zip")
+    assets = find_assets(ver)
     sums = os.path.join("release", "SHA256SUMS.txt")
 
     print("\n" + "=" * 60)
@@ -141,18 +157,19 @@ def main():
     run(["git", "push", "origin", tag])
 
     # 2) 创建草稿 Release（用渲染后的说明文件）
-    notes = render_notes(ver, os.path.join(HERE, zip_path)) or os.path.join(HERE, "RELEASE_NOTES_TEMPLATE.md")
+    #    说明里的 {{SHA256}} 用 Windows 包（若有），其余平台的哈希见 SHA256SUMS.txt
+    win_zip = next((p for p in assets if p.endswith("-win-x64.zip")), "")
+    notes = render_notes(ver, win_zip) or os.path.join(HERE, "RELEASE_NOTES_TEMPLATE.md")
     print(f"发布说明: {notes}")
     cmd = [GH, "release", "create", tag,
            "--title", f"图片抓取管理器 {tag}",
            "--notes-file", notes,
-           "--draft",
-           zip_path, sums]
+           "--draft"] + assets + [sums]
     r = run(cmd)
     if r.returncode == 0:
         print("\n✓ 草稿 Release 已创建")
         print("下一步：到 GitHub Releases 页面检查草稿，手动点 Publish release 公开")
-        print("（公开前请下载 zip 验证 SHA256、确认无个人信息）")
+        print("（公开前请下载各平台包验证 SHA256、确认无个人信息）")
     else:
         print("\n✗ 创建草稿失败")
         return 1

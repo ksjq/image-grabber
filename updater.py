@@ -2,20 +2,29 @@
 """自动更新：GitHub Releases 策略（检查 → 下载 → 校验 → 应用）。
 
 流程：
-  1. check()      —— 查 Releases latest，返回版本/下载链接/说明
-  2. download()   —— 下载 zip 到数据目录 _updates/，校验 SHA256（从 Release 的 SHA256SUMS.txt）
-  3. apply()      —— 生成独立 bat/pyf 更新脚本：等主程序退出 → 解压替换 exe → 重启
+  1. check()      —— 查 Releases latest，按当前系统/架构挑对应资产
+  2. download()   —— 下载到数据目录 _updates/，校验 SHA256（Release 的 SHA256SUMS.txt）
+  3. apply()      —— 应用更新：
+       - Windows：生成独立 bat（exe 运行中不能覆盖自己），等主程序退出后替换并重启
+       - macOS/Linux：用 os.replace 原子替换（运行中的旧进程不受影响），保留 .old 回滚
 
-Windows 上 exe 运行中无法覆盖自身，所以替换交给独立脚本在主程序退出后执行。
+资产命名（必须与 Release 资产名一致，SHA256SUMS.txt 每行含该文件名）：
+    image-grabber-vX.Y.Z-win-x64.zip
+    image-grabber-vX.Y.Z-mac-x64.zip
+    image-grabber-vX.Y.Z-mac-arm64.zip
+    image-grabber-vX.Y.Z-linux-x64.tar.gz
+
 安全实践：HTTPS、SHA256 校验、不自动执行未知文件、用户显式点「更新」才下载。
 """
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import urllib.request
@@ -33,8 +42,14 @@ except Exception:
 UPDATE_DIR = os.path.join(DATA_DIR, "_updates")
 MAIN_EXE = "图片抓取管理器.exe"
 
+# Release 资产名规则：image-grabber-v<版本>-<平台>.<扩展>
+_ASSET_RE = re.compile(
+    r"^image-grabber-v[\d.]+-(win-x64|win-arm64|mac-x64|mac-arm64|linux-x64|linux-arm64)"
+    r"\.(zip|tar\.gz|tgz)$")
+
 _state = {"status": "idle", "progress": 0, "msg": "", "error": ""}
 _lock = threading.Lock()
+_prepared = {}          # 准备好的更新：{"new_program":..., "target":..., "backup":...}
 
 
 def _set(status, progress=0, msg="", error=""):
@@ -47,6 +62,52 @@ def state():
         return dict(_state)
 
 
+# ------------------------------------------------------------------ 平台识别
+
+def platform_tag() -> str:
+    """当前平台标签：win-x64 / mac-arm64 / mac-x64 / linux-x64 ..."""
+    sysname = platform.system().lower()
+    machine = (platform.machine() or "").lower()
+    if sysname.startswith("win"):
+        os_tag = "win"
+    elif sysname == "darwin":
+        os_tag = "mac"
+    else:
+        os_tag = "linux"
+    if machine in ("arm64", "aarch64", "armv8b", "armv8l"):
+        arch = "arm64"
+    else:
+        arch = "x64"
+    return f"{os_tag}-{arch}"
+
+
+def asset_name_for(version_str: str = "", tag: str = "") -> str:
+    """当前平台对应的资产名（版本号允许带或不带 v 前缀）。"""
+    tag = tag or platform_tag()
+    ver = str(version_str or version.VERSION).strip().lstrip("vV")
+    if tag.startswith("linux"):
+        ext = ".tar.gz"
+    else:
+        ext = ".zip"
+    return f"image-grabber-v{ver}-{tag}{ext}"
+
+
+def _pick_asset(assets: list, tag: str = "") -> dict:
+    """从 Release 资产里挑当前平台的那一个。"""
+    tag = tag or platform_tag()
+    hit = None
+    for a in assets or []:
+        name = str(a.get("name") or "")
+        if not _ASSET_RE.match(name):
+            continue
+        if f"-{tag}." in name:
+            hit = a
+            break
+    return hit or {}
+
+
+# ------------------------------------------------------------------ HTTP
+
 def _http(url, timeout=8):
     req = urllib.request.Request(url, headers={"User-Agent": "image-grabber-updater"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -58,7 +119,7 @@ def configured() -> bool:
 
 
 def check() -> dict:
-    """查最新 Release。失败静默返回降级信息，不影响主程序。"""
+    """查最新 Release，并挑出当前平台的安装包。失败静默返回降级信息。"""
     if not configured():
         return {"ok": False, "reason": "未配置仓库地址（version.py 的 GITHUB_REPO）",
                 "current": version.VERSION}
@@ -66,19 +127,29 @@ def check() -> dict:
         d = json.loads(_http(version.API_URL, timeout=5))
         tag = str(d.get("tag_name") or "")
         assets = d.get("assets") or []
-        zip_asset = next((a for a in assets if str(a.get("name", "")).endswith(".zip")), None)
+        asset = _pick_asset(assets)
         sums_asset = next((a for a in assets if "SHA256SUMS" in str(a.get("name", ""))), None)
-        return {
+        out = {
             "ok": True,
             "current": version.VERSION,
             "latest": tag,
             "has_update": version._ver_tuple(tag) > version._ver_tuple(version.VERSION),
             "notes": str(d.get("body") or "")[:500],
             "url": d.get("html_url") or version.RELEASES_URL,
-            "zip_url": zip_asset.get("browser_download_url") if zip_asset else "",
-            "zip_name": zip_asset.get("name") if zip_asset else "",
+            "platform": platform_tag(),
+            "expected_asset": asset_name_for(tag),
+            # 保留旧字段名给前端用（值指向当前平台的资产）
+            "zip_url": asset.get("browser_download_url") if asset else "",
+            "zip_name": asset.get("name") if asset else "",
+            "asset_url": asset.get("browser_download_url") if asset else "",
+            "asset_name": asset.get("name") if asset else "",
             "sums_url": sums_asset.get("browser_download_url") if sums_asset else "",
         }
+        if not asset:
+            out["reason"] = (f"{tag or '该版本'} 未提供当前系统（{platform_tag()}）的安装包，"
+                             f"请手动下载对应平台的包")
+            out["has_update"] = False
+        return out
     except Exception as e:
         return {"ok": False, "reason": f"{type(e).__name__}: {str(e)[:80]}",
                 "current": version.VERSION}
@@ -110,32 +181,96 @@ def _sha256(path):
     return h.hexdigest()
 
 
+def _is_safe_member(name) -> bool:
+    """绝对路径或 .. 穿越的一律跳过。"""
+    nm = str(name).replace("\\", "/")
+    if nm.startswith("/"):
+        return False
+    if ".." in nm.split("/"):
+        return False
+    return True
+
+
+def _extract(archive_path, dest):
+    """解压 zip / tar.gz 到 dest（防路径穿越）。"""
+    low = os.path.basename(archive_path).lower()
+    if low.endswith(".zip"):
+        with zipfile.ZipFile(archive_path) as z:
+            for member in z.infolist():
+                if _is_safe_member(member.filename):
+                    z.extract(member, dest)
+        return
+    if low.endswith(".tar.gz") or low.endswith(".tgz"):
+        with tarfile.open(archive_path, "r:gz") as t:
+            members = [m for m in t.getmembers() if _is_safe_member(m.name)]
+            try:
+                t.extractall(dest, members=members, filter="data")
+            except TypeError:      # Python < 3.12 没有 filter 参数
+                t.extractall(dest, members=members)
+        return
+    raise RuntimeError(f"不支持的更新包格式：{os.path.basename(archive_path)}")
+
+
+def _find_new_program(new_dir: str, tag: str) -> str:
+    """在新解压目录里找到主程序（Windows=exe；macOS=.app；Linux=二进制）。"""
+    if tag.startswith("mac"):
+        for name in sorted(os.listdir(new_dir)):
+            if name.endswith(".app") and os.path.isdir(os.path.join(new_dir, name)):
+                return os.path.join(new_dir, name)
+        return ""
+    if tag.startswith("win"):
+        for root, _dirs, files in os.walk(new_dir):
+            for f in files:
+                if f.lower().endswith(".exe"):
+                    return os.path.join(root, f)
+        return ""
+    # Linux：找可执行文件（优先 image-grabber）
+    for want in ("image-grabber", "图片抓取管理器"):
+        for root, _dirs, files in os.walk(new_dir):
+            for f in files:
+                if f == want:
+                    return os.path.join(root, f)
+    for root, _dirs, files in os.walk(new_dir):
+        for f in files:
+            p = os.path.join(root, f)
+            try:
+                if os.access(p, os.X_OK) and not f.endswith((".sh", ".txt", ".desktop")):
+                    return p
+            except Exception:
+                continue
+    return ""
+
+
 def download_and_apply(info: dict) -> dict:
-    """后台线程：下载 → 校验 SHA256 → 解压 → 生成替换脚本。"""
+    """后台线程：下载 → 校验 SHA256 → 解压 → 准备替换。"""
     if _state["status"] in ("downloading", "applying"):
         return {"ok": False, "reason": "更新正在进行中"}
-    if not info.get("zip_url"):
-        return {"ok": False, "reason": "Release 里没有 zip 安装包"}
+    url = info.get("asset_url") or info.get("zip_url")
+    name = info.get("asset_name") or info.get("zip_name")
+    if not url or not name:
+        return {"ok": False, "reason": "Release 里没有当前系统的安装包"}
 
     def _run():
+        global _prepared
         try:
             os.makedirs(UPDATE_DIR, exist_ok=True)
-            zip_path = os.path.join(UPDATE_DIR, info["zip_name"])
+            archive_path = os.path.join(UPDATE_DIR, os.path.basename(name))
             _set("downloading", 0, "开始下载更新…")
-            _download(info["zip_url"], zip_path)
+            _download(url, archive_path)
 
-            # SHA256 校验（从 Release 的 SHA256SUMS.txt）
+            # SHA256 校验（从 Release 的 SHA256SUMS.txt，按文件名匹配行）
             _set("verifying", 82, "校验下载文件…")
-            if info.get("sums_url"):
+            sums_url = info.get("sums_url")
+            if sums_url:
                 try:
-                    sums = _http(info["sums_url"], timeout=10).decode("utf-8", "ignore")
+                    sums = _http(sums_url, timeout=10).decode("utf-8", "ignore")
                     expect = ""
                     for line in sums.splitlines():
-                        if info["zip_name"] in line:
+                        if name in line:
                             expect = line.split()[0].lower()
                             break
                     if expect:
-                        actual = _sha256(zip_path)
+                        actual = _sha256(archive_path)
                         if actual != expect:
                             _set("error", 0, "", "SHA256 校验失败，已中止更新")
                             return
@@ -148,23 +283,36 @@ def download_and_apply(info: dict) -> dict:
             if os.path.isdir(new_dir):
                 shutil.rmtree(new_dir, ignore_errors=True)
             os.makedirs(new_dir, exist_ok=True)
-            with zipfile.ZipFile(zip_path) as z:
-                for member in z.infolist():
-                    # 防路径穿越
-                    name = member.filename.replace("\\", "/")
-                    if name.startswith("/") or ".." in name.split("/"):
-                        continue
-                    z.extract(member, new_dir)
+            _extract(archive_path, new_dir)
 
-            new_exe = os.path.join(new_dir, MAIN_EXE)
-            if not os.path.exists(new_exe):
-                _set("error", 0, "", "更新包里没有主程序 exe")
+            tag = info.get("platform") or platform_tag()
+            new_program = _find_new_program(new_dir, tag)
+            if not new_program:
+                _set("error", 0, "", "更新包里没找到主程序")
                 return
 
-            # 生成替换脚本（bat）：等主程序退出 → 备份 → 覆盖 → 重启
+            # 准备替换目标
+            if tag.startswith("win"):
+                target = os.path.join(DATA_DIR, MAIN_EXE)
+                if not os.path.exists(target):
+                    target = os.path.join(HERE, MAIN_EXE)
+            else:
+                try:
+                    target = _rp.main_program_path()
+                except Exception:
+                    target = os.path.abspath(sys.executable)
+            if not target or not os.path.exists(target):
+                _set("error", 0, "", "找不到当前程序位置，无法更新")
+                return
+
+            _prepared = {"new_program": new_program, "target": target,
+                         "tag": tag, "backup": target + ".old"}
+
+            # Windows：运行中的 exe 不能覆盖自己 → 生成独立 bat，等主程序退出后替换
+            if tag.startswith("win"):
+                _make_apply_script(os.path.dirname(target), new_program)
+
             _set("applying", 95, "准备应用更新…")
-            install_dir = DATA_DIR
-            _make_apply_script(install_dir, new_exe)
             _set("ready", 100, "更新包已就绪，程序即将重启完成更新")
         except Exception as e:
             _set("error", 0, "", f"{type(e).__name__}: {str(e)[:100]}")
@@ -173,8 +321,13 @@ def download_and_apply(info: dict) -> dict:
     return {"ok": True, "msg": "更新已开始"}
 
 
+# ------------------------------------------------------------------ 应用更新
+
 def _make_apply_script(install_dir: str, new_exe: str):
-    """写 bat：杀旧进程 → 覆盖 exe → 重启。放数据目录，主程序退出后由它执行。"""
+    """写 bat：等主程序退出 → 备份旧 exe → 覆盖 → 重启（失败自动回滚）。
+
+    旧 exe 保留为 「图片抓取管理器.exe.old」，用户可手动改回原名回滚。
+    """
     cur_exe = os.path.join(install_dir, MAIN_EXE)
     bat = os.path.join(UPDATE_DIR, "apply_update.bat")
     # bat 用 GBK 编码 + CRLF
@@ -192,11 +345,18 @@ def _make_apply_script(install_dir: str, new_exe: str):
         f'if exist "{cur_exe}" move /Y "{cur_exe}" "{cur_exe}.old" >NUL',
         # 覆盖
         f'copy /Y "{new_exe}" "{cur_exe}" >NUL',
-        # 清理
-        f'if exist "{cur_exe}.old" del /F /Q "{cur_exe}.old" >NUL',
+        # 覆盖失败 → 立刻回滚
+        f'if not exist "{cur_exe}" (',
+        f'  if exist "{cur_exe}.old" move /Y "{cur_exe}.old" "{cur_exe}" >NUL',
+        "  echo 更新失败，已回滚到旧版本",
+        "  ping -n 3 127.0.0.1 >NUL",
+        "  del /F /Q \"%~f0\" >NUL",
+        "  exit /b 1",
+        ")",
         # 重启
         f'start "" "{cur_exe}"',
         "echo 更新完成，程序正在重启…",
+        "echo 旧版本已保留为 图片抓取管理器.exe.old（如需回滚，改回原名即可）",
         "ping -n 3 127.0.0.1 >NUL",
         "del /F /Q \"%~f0\" >NUL",
     ]
@@ -205,14 +365,82 @@ def _make_apply_script(install_dir: str, new_exe: str):
     return bat
 
 
-def launch_apply():
-    """主程序退出前调用：启动 bat 更新脚本。"""
-    bat = os.path.join(UPDATE_DIR, "apply_update.bat")
-    if not os.path.exists(bat):
-        return False
+def _apply_posix(prepared: dict) -> str:
+    """POSIX 原地替换：旧的挪到 .old（可回滚），新的放上去。"""
+    new_path = prepared["new_program"]
+    target = prepared["target"]
+    backup = prepared.get("backup") or (target + ".old")
+
+    if os.path.exists(backup):
+        try:
+            if os.path.isdir(backup):
+                shutil.rmtree(backup, ignore_errors=True)
+            else:
+                os.remove(backup)
+        except Exception:
+            pass
+    if os.path.exists(target):
+        os.replace(target, backup)
     try:
-        subprocess.Popen(["cmd", "/c", "start", "", "/min", bat], shell=False,
-                         creationflags=0x08000000)
+        if os.path.isdir(new_path):
+            shutil.move(new_path, target)
+        else:
+            shutil.copy2(new_path, target)
+            try:
+                os.chmod(target, 0o755)
+            except Exception:
+                pass
+    except Exception:
+        # 替换失败 → 回滚
+        try:
+            if os.path.exists(backup) and not os.path.exists(target):
+                os.replace(backup, target)
+        except Exception:
+            pass
+        raise
+    return backup
+
+
+def _relaunch_posix(target: str, tag: str) -> bool:
+    """替换完成后重新启动新版本。"""
+    try:
+        if tag.startswith("mac"):
+            subprocess.Popen(["open", "-a", target])
+        else:
+            subprocess.Popen([target], cwd=os.path.dirname(target))
         return True
     except Exception:
         return False
+
+
+def launch_apply() -> bool:
+    """主程序退出前调用：应用更新并重启。"""
+    global _prepared
+    if os.name == "nt":
+        bat = os.path.join(UPDATE_DIR, "apply_update.bat")
+        if not os.path.exists(bat):
+            return False
+        try:
+            subprocess.Popen(["cmd", "/c", "start", "", "/min", bat], shell=False,
+                             creationflags=0x08000000)
+            return True
+        except Exception:
+            return False
+
+    prepared = _prepared
+    if not prepared or not prepared.get("new_program"):
+        return False
+    try:
+        _apply_posix(prepared)
+        _relaunch_posix(prepared["target"], prepared.get("tag", ""))
+        return True
+    except Exception:
+        return False
+
+
+def rollback_hint() -> str:
+    """回滚说明（给界面/文档用）。"""
+    if os.name == "nt":
+        return "更新失败时可用同目录下的「图片抓取管理器.exe.old」覆盖回去。"
+    return ("更新失败时，把程序旁的「.old」后缀文件改回原名即可回滚"
+            "（macOS: 图片抓取管理器.app.old；Linux: image-grabber.old）。")

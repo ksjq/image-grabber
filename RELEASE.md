@@ -23,20 +23,35 @@ python build.py
 
 打包脚本只打包代码 + 只读资源（index.html / static / onnx / 空配置模板），不含用户数据。
 
-## 生成 zip 与校验和
+## 生成各平台安装包与校验和
 
-```powershell
-# 打包成 zip（exe + 空配置模板 + 说明）
-Compress-Archive -Path dist\图片抓取管理器.exe, api_keys.json, proxy.json, README.md `
-                 -DestinationPath image-grabber-v1.0.0-win-x64.zip
+各平台**必须在对应系统上构建**（Windows 包只能在 Windows 打，mac 包只能在 mac 打，
+Linux 包只能在 Linux 打）。在每个平台分别执行：
 
-# 生成 SHA256SUMS.txt
-Get-FileHash .\image-grabber-v1.0.0-win-x64.zip -Algorithm SHA256 |
-  ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
-  Out-File -Encoding utf8 SHA256SUMS.txt
+```bash
+# 1) 打主程序（产物在 dist/）
+python build.py
+
+# 2) 打发布包（产物在 release/，并自动更新 SHA256SUMS.txt）
+python make_release.py                        # 当前平台
+python make_release.py --platform mac --arch arm64
+python make_release.py --platform mac --arch x64
+python make_release.py --platform linux
 ```
 
-> 校验和让使用者能验证下载文件没被篡改。GitHub 上成熟项目的通行做法。
+各平台产物：
+
+| 平台 | dist/ 产物 | release/ 资产 |
+|---|---|---|
+| Windows | `图片抓取管理器.exe` | `image-grabber-vX.Y.Z-win-x64.zip` |
+| macOS | `图片抓取管理器.app` | `image-grabber-vX.Y.Z-mac-{x64,arm64}.zip` |
+| Linux | `image-grabber` | `image-grabber-vX.Y.Z-linux-x64.tar.gz` |
+
+`release/SHA256SUMS.txt` 每行格式为 `哈希␣␣文件名`（与 `sha256sum` 一致），
+程序更新时按**文件名**匹配对应行，所以每个平台各自构建后累积即可。
+
+> 资产名必须是 ASCII：GitHub 会丢弃资产名里的中文（曾经上传成 `-v1.3.8-win-x64.zip`）。
+> zip 内部文件名可以是中文（如 `图片抓取管理器.exe`）。
 
 ## 发布到 GitHub Releases
 
@@ -47,14 +62,11 @@ Get-FileHash .\image-grabber-v1.0.0-win-x64.zip -Algorithm SHA256 |
 git tag v1.0.0
 git push origin v1.0.0
 
-# 2. 创建 Release 并上传产物
-gh release create v1.0.0 `
-  --title "图片抓取管理器 v1.0.0" `
-  --notes-file CHANGELOG.md `
-  image-grabber-v1.0.0-win-x64.zip SHA256SUMS.txt
+# 2. 创建 Release 并上传产物（publish.py 会自动带上当前版本的所有平台包）
+python publish.py
 ```
 
-网页方式：仓库 → Releases → Draft a new release → 填 tag/title/说明 → 上传 zip 和 SHA256SUMS.txt → Publish。
+网页方式：仓库 → Releases → Draft a new release → 填 tag/title/说明 → 上传各平台包和 SHA256SUMS.txt → Publish。
 
 ## 发布注意事项（来自 GitHub 实践）
 

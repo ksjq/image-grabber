@@ -1152,7 +1152,7 @@ async function pollCaptcha() {
   try {
     const d = await api('/api/captcha-status');
     if (d && d.needed) {
-      $('#captchaText').textContent = d.reason || '请在弹出的 Edge 浏览器中完成验证码，完成后程序会自动继续。';
+      $('#captchaText').textContent = d.reason || '请在弹出的浏览器中完成验证码，完成后程序会自动继续。';
       $('#captchaWait').textContent = `已等待 ${d.waiting_sec || 0} 秒 · 完成后无需操作，程序自动继续`;
       $('#captchaAlert').classList.remove('hidden');
       captchaShown = true;
@@ -1241,9 +1241,92 @@ $('#disAgreeBtn').addEventListener('click', () => {
   $('#disclaimerOverlay').classList.add('hidden');
 });
 
+// ---------- 浏览器选择（不强制 Edge：Chromium 系任一即可） ----------
+async function loadBrowserStatus() {
+  const sel = $('#browserSelect');
+  const st = $('#browserState');
+  if (!sel || !st) return;
+  try {
+    const d = await api('/api/browser/status');
+    const list = d.candidates || [];
+    const active = d.active || null;
+    const cfg = d.config || {};
+    const manual = cfg.browser || cfg.path || '';
+    sel.innerHTML = '<option value="">自动探测</option>';
+    list.forEach(b => {
+      const o = document.createElement('option');
+      o.value = b.kind;
+      o.textContent = b.name + (b.version ? ' ' + b.version : '');
+      if (active && b.kind === active.kind && !manual) o.selected = true;
+      sel.appendChild(o);
+    });
+    if (manual) {
+      const o = document.createElement('option');
+      o.value = cfg.browser || '__manual__';
+      o.textContent = cfg.browser ? ('已指定：' + cfg.browser) : '已指定自定义路径';
+      o.selected = true;
+      sel.appendChild(o);
+    }
+    st.textContent = active ? active.name : '未检测到';
+    showBrowserBanner(d);
+  } catch (e) { /* 静默 */ }
+}
+
+function showBrowserBanner(d) {
+  const banner = $('#browserBanner');
+  if (!banner) return;
+  try { if (sessionStorage.getItem('ig_bb_closed') === '1') return; } catch (e) {}
+  let msg = '';
+  const exitBtn = $('#browserBannerExit');
+  if (d.mode === 'default') {
+    msg = '未检测到 Chromium 系浏览器（Chrome / Edge / Chromium / Brave），已用系统默认浏览器打开本页面。'
+        + '主界面功能正常；辅助登录与博主采集需要 Chromium 系浏览器。';
+    if (exitBtn) exitBtn.classList.remove('hidden');
+  } else if (!d.available) {
+    msg = '未检测到 Chromium 系浏览器（Chrome / Edge / Chromium / Brave）：主界面可用，'
+        + '辅助登录与博主采集不可用。可安装其中之一，或设置 IMG_BROWSER_PATH 环境变量。';
+    if (exitBtn) exitBtn.classList.remove('hidden');
+  }
+  if (msg) {
+    $('#browserBannerText').textContent = msg;
+    banner.classList.remove('hidden');
+  }
+}
+
+async function applyBrowserChoice(kind) {
+  try {
+    const d = kind
+      ? await api('/api/browser/select', jsonOpts('POST', {kind}))
+      : await api('/api/browser/reset', jsonOpts('POST', {}));
+    toast(d.msg || d.reason || '已更新');
+    await loadBrowserStatus();
+  } catch (e) { toast('切换失败'); }
+}
+$('#browserSelect').addEventListener('change', () => {
+  const v = $('#browserSelect').value;
+  applyBrowserChoice(v === '__manual__' ? '' : v);
+});
+$('#browserAutoBtn').addEventListener('click', () => {
+  $('#browserSelect').value = '';
+  applyBrowserChoice('');
+});
+$('#browserBannerClose').addEventListener('click', () => {
+  const b = $('#browserBanner');
+  if (b) b.classList.add('hidden');
+  try { sessionStorage.setItem('ig_bb_closed', '1'); } catch (e) {}
+});
+$('#browserBannerExit').addEventListener('click', async () => {
+  if (!confirm('确定退出图片抓取管理器？')) return;
+  try {
+    await api('/api/shutdown', jsonOpts('POST', {}));
+    document.body.innerHTML = '<div style="padding:40px;text-align:center;color:#666">程序已退出，可以关闭本页面了。</div>';
+  } catch (e) { toast('退出失败'); }
+});
+
 // ---------- 启动 ----------
 loadFilters();
 loadView();
 setInterval(loadFilters, 8000);
 checkVersion();
 initDisclaimer();
+loadBrowserStatus();

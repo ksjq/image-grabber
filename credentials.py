@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""登录凭证管理：辅助登录（打开 Edge 扫码）+ 手动填入 + 状态 + 清除。
+"""登录凭证管理：辅助登录（打开浏览器扫码）+ 手动填入 + 状态 + 清除。
 
 封装版没有 Python 命令行，用户无法自己跑 creator_login.py / login_bilibili.py，
 所以把这些能力做成后端 API，前端一键调用。
@@ -36,10 +36,11 @@ def status() -> dict:
 
     # 抖音/快手：看 profile 里的关键 cookie 名
     try:
+        import browser_env
         import creator_capture as cap
-        profile = _rp.data_path("_browser_profile")
-        out["douyin"] = cap.profile_logged_in(profile, "douyin")
-        out["kuaishou"] = cap.profile_logged_in(profile, "kuaishou")
+        dirs = browser_env.profile_dirs("_browser_profile")
+        out["douyin"] = cap.profile_logged_in_any(dirs, "douyin")
+        out["kuaishou"] = cap.profile_logged_in_any(dirs, "kuaishou")
     except Exception:
         out["douyin"] = out["kuaishou"] = False
 
@@ -68,9 +69,9 @@ def set_cookie(platform: str, cookie: str) -> dict:
             return {"ok": True, "msg": "B站 Cookie 已保存到本地配置"}
         except Exception as e:
             return {"ok": False, "reason": str(e)[:100]}
-    # 抖音/快手：手动 cookie 无法直接塞进 Edge profile，引导用辅助登录
+    # 抖音/快手：手动 cookie 无法直接塞进浏览器 profile，引导用辅助登录
     return {"ok": False,
-            "reason": "抖音/快手需浏览器登录态，请使用「辅助登录」在 Edge 中扫码"}
+            "reason": "抖音/快手需浏览器登录态，请使用「辅助登录」在浏览器中扫码"}
 
 
 def clear_cookie(platform: str) -> dict:
@@ -87,36 +88,45 @@ def clear_cookie(platform: str) -> dict:
         except Exception as e:
             return {"ok": False, "reason": str(e)[:100]}
     if platform in ("douyin", "kuaishou"):
-        profile = _rp.data_path("_browser_profile")
+        import browser_env
         removed = 0
-        for sub in (("Default", "Network", "Cookies"), ("Default", "Cookies")):
-            p = os.path.join(profile, *sub)
-            if os.path.exists(p):
-                try:
-                    os.remove(p)
-                    removed += 1
-                except Exception:
-                    pass
+        for profile in browser_env.profile_dirs("_browser_profile"):
+            for sub in (("Default", "Network", "Cookies"), ("Default", "Cookies")):
+                p = os.path.join(profile, *sub)
+                if os.path.exists(p):
+                    try:
+                        os.remove(p)
+                        removed += 1
+                    except Exception:
+                        pass
         return {"ok": True, "msg": f"已清除浏览器登录态（{removed} 个文件），请重新登录"}
     return {"ok": False, "reason": "不支持的平台"}
 
 
 def login_async(platform: str) -> dict:
-    """后台启动辅助登录（打开 Edge 让用户扫码）。"""
+    """后台启动辅助登录（打开浏览器让用户扫码）。"""
     platform = platform.lower()
     if platform not in ("bilibili", "douyin", "kuaishou"):
         return {"ok": False, "reason": "不支持的平台"}
+    # 没有 Chromium 系浏览器时提前给出可操作提示，不开线程
+    try:
+        import browser_env
+        browser = browser_env.require_browser("辅助登录")
+        bname = browser.get("name") or "浏览器"
+    except Exception as e:
+        return {"ok": False, "reason": str(e)[:300]}
     with _state_lock:
         cur = LOGIN_STATE.get(platform, {})
         if cur.get("status") == "running":
             return {"ok": False, "reason": "该平台登录已在进行中"}
-        LOGIN_STATE[platform] = {"status": "running", "detail": "正在打开 Edge 浏览器，请扫码登录…"}
+        LOGIN_STATE[platform] = {"status": "running",
+                                 "detail": f"正在打开 {bname}，请扫码登录…"}
 
     def _worker():
         try:
             if platform == "bilibili":
                 import login_bilibili as lb
-                lb.main()   # 打开 Edge，检测 SESSDATA，保存到 api_keys.json
+                lb.main()   # 打开浏览器，检测 SESSDATA，保存到 api_keys.json
             else:
                 import creator_login as cl
                 # 直接调内部逻辑，不依赖 sys.argv
@@ -128,4 +138,4 @@ def login_async(platform: str) -> dict:
                 LOGIN_STATE[platform] = {"status": "error", "detail": f"{type(e).__name__}: {str(e)[:100]}"}
 
     threading.Thread(target=_worker, daemon=True).start()
-    return {"ok": True, "msg": "已启动辅助登录，请在 Edge 窗口中完成扫码"}
+    return {"ok": True, "msg": f"已启动辅助登录，请在 {bname} 窗口中完成扫码"}

@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import threading
 import time
 import uuid
@@ -1036,7 +1037,7 @@ def api_credentials_status():
 
 @app.route("/api/credentials/login/<platform>", methods=["POST"])
 def api_credentials_login(platform: str):
-    """辅助登录：打开 Edge 让用户扫码（后台线程）。"""
+    """辅助登录：打开浏览器让用户扫码（后台线程）。"""
     import credentials
     return jsonify(credentials.login_async(platform))
 
@@ -1055,6 +1056,81 @@ def api_credentials_clear():
     import credentials
     d = request.get_json(force=True) or {}
     return jsonify(credentials.clear_cookie(d.get("platform", "")))
+
+
+# ---------------------------------------------------------------- 浏览器
+
+@app.route("/api/browser/status", methods=["GET"])
+def api_browser_status():
+    """浏览器状态：探测到的 Chromium 系浏览器、当前使用的、窗口模式。"""
+    import browser_env
+    try:
+        return jsonify(browser_env.status())
+    except Exception as exc:
+        return jsonify({"available": False, "error": f"{type(exc).__name__}: {str(exc)[:100]}"})
+
+
+@app.route("/api/browser/select", methods=["POST"])
+def api_browser_select():
+    """手动选择浏览器（写 browser.json）。kind 传 chrome/edge/chromium/brave；
+    path 传浏览器可执行文件完整路径（优先于 kind）。"""
+    import browser_env
+    d = request.get_json(force=True) or {}
+    return jsonify(browser_env.select(d.get("kind", ""), d.get("path", "")))
+
+
+@app.route("/api/browser/reset", methods=["POST"])
+def api_browser_reset():
+    """清除手动指定，恢复自动探测。"""
+    import browser_env
+    return jsonify(browser_env.reset_selection())
+
+
+@app.route("/api/runtime-info", methods=["GET"])
+def api_runtime_info():
+    """运行环境信息：平台、数据目录、浏览器模式（给界面与排障用）。"""
+    import platform as _pl
+    info = {
+        "platform": _pl.system(),
+        "machine": _pl.machine(),
+        "python": _pl.python_version(),
+        "frozen": bool(getattr(sys, "frozen", False)),
+    }
+    try:
+        info.update(_rp.data_dir_info())
+    except Exception:
+        pass
+    try:
+        import browser_env
+        info["browser_mode"] = browser_env.get_mode()
+    except Exception:
+        info["browser_mode"] = "unknown"
+    return jsonify(info)
+
+
+@app.route("/api/shutdown", methods=["POST"])
+def api_shutdown():
+    """退出程序（回退到系统浏览器时没有独立窗口，需要一个退出入口）。
+
+    安全：只接受同源 JSON 请求（跨站表单无法带 application/json，
+    会被浏览器预检拦截），并校验 Origin。
+    """
+    origin = (request.headers.get("Origin") or "").strip()
+    if origin and not (origin.startswith("http://127.0.0.1")
+                       or origin.startswith("http://localhost")):
+        return jsonify({"ok": False, "error": "拒绝跨站请求"}), 403
+    if not (request.is_json or request.data):
+        return jsonify({"ok": False, "error": "需要 JSON 请求"}), 400
+
+    def _quit():
+        time.sleep(0.4)
+        try:
+            os._exit(0)
+        except Exception:
+            pass
+
+    threading.Thread(target=_quit, daemon=True).start()
+    return jsonify({"ok": True, "msg": "程序已退出"})
 
 
 @app.route("/api/creator/login-status")
@@ -1095,7 +1171,7 @@ def creator_info():
                             "name": f"{name}博主（未登录）", "face": "", "fans": 0,
                             "sign": "", "level": None, "source": "browser",
                             "need_login": True,
-                            "hint": f"请先双击「{name}登录.bat」登录"})
+                            "hint": f"请在「登录凭证」面板点「辅助登录」完成扫码"})
         # 已登录：真正抓作者信息
         try:
             prof = mod.fetch_profile(raw)
@@ -2038,13 +2114,22 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=_exe_default_port)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--window", action="store_true",
-                        help="以独立窗口模式启动（Edge 应用模式，关窗即退出）")
+                        help="以独立窗口模式启动（Chromium 系浏览器应用模式，关窗即退出）")
     parser.add_argument("--no-window", action="store_true",
                         help="强制 Web 模式（不弹独立窗口）")
     args = parser.parse_args()
     # exe 打包后默认独立窗口模式；源码运行默认 Web 模式便于调试
     import runtime_paths as _rp0
     use_window = (not args.no_window) and (args.window or _rp0.FROZEN)
+
+    # 旧数据搬迁（macOS/Linux 从「程序同级」迁到平台标准数据目录时）
+    # 必须在 init_db 之前做，否则新目录里的空库会把搬迁挡掉
+    try:
+        _mig = _rp.migrate_legacy_data()
+        if _mig:
+            print(f"[初始化] {_mig}")
+    except Exception:
+        pass
 
     init_db()
     # 后台检查新版本（非阻塞，失败静默）

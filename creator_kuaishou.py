@@ -15,18 +15,23 @@ import os
 import re
 import time
 
+import browser_env
 import runtime_paths as _rp
 HERE = _rp.DATA_DIR
-PROFILE = os.path.join(HERE, "_browser_profile")
 # 快手作品接口特征（新版 /rest/v/ + 旧版兼容）
 POST_API_KEYS = ("/rest/v/profile/feed", "/rest/v/profile/get",
                  "/rest/n/feed/profile", "/graphql", "feed/profile")
 
 
+def profile_dir() -> str:
+    """浏览器 profile 目录（按浏览器分目录；Edge 沿用旧目录保住老用户登录态）。"""
+    return browser_env.profile_dir("_browser_profile")
+
+
 def profile_ok() -> bool:
     # 真正检查该平台的登录 cookie（不只是文件存在）
     import creator_capture as cap
-    return cap.profile_logged_in(PROFILE, "kuaishou")
+    return cap.profile_logged_in(profile_dir(), "kuaishou")
 
 
 def fetch_profile(user_input: str, timeout: int = 50) -> dict:
@@ -35,15 +40,11 @@ def fetch_profile(user_input: str, timeout: int = 50) -> dict:
         raise RuntimeError("未登录快手。请先运行: python creator_login.py kuaishou")
     url = normalize_user_url(user_input)
     import creator_capture as cap
-    from selenium import webdriver
-    from selenium.webdriver.edge.options import Options
-    options = Options()
-    options.add_argument(f"--user-data-dir={PROFILE}")
-    options.add_argument("--start-maximized")
-    options.add_experimental_option("excludeSwitches", ["enable-automation"])
+    profile = profile_dir()
+    options = browser_env.make_options(profile=profile, args=["--start-maximized"])
     driver = None
     try:
-        driver = webdriver.Edge(options=options)
+        driver = browser_env.make_driver(options=options)
         cap.install_hook(driver, list(POST_API_KEYS))
         driver.get(url)
         deadline = time.time() + timeout
@@ -172,22 +173,19 @@ def fetch_user_videos(user_url: str, max_items: int = 60,
     url = normalize_user_url(user_url)
 
     try:
-        from selenium import webdriver
-        from selenium.webdriver.edge.options import Options
-    except ImportError:
-        raise RuntimeError("缺少 selenium，请先运行: pip install selenium")
+        browser_env.require_browser("快手博主采集")
+    except browser_env.BrowserUnavailable as e:
+        raise RuntimeError(str(e))
 
     import creator_capture as cap
 
-    options = Options()
-    options.add_argument(f"--user-data-dir={PROFILE}")
-    options.add_experimental_option("excludeSwitches", ["enable-automation"])
-    options.add_experimental_option("useAutomationExtension", False)
+    profile = profile_dir()
+    options = browser_env.make_options(profile=profile)
 
     driver = None
     collected = {}
     try:
-        driver = webdriver.Edge(options=options)
+        driver = browser_env.make_driver(options=options)
         cap.install_hook(driver, list(POST_API_KEYS))
         driver.get(url)
         deadline = time.time() + timeout

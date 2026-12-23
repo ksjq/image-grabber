@@ -21,9 +21,10 @@ try:
 except (AttributeError, ValueError):
     pass
 
+import browser_env
 import runtime_paths as _rp
 HERE = _rp.DATA_DIR
-PROFILE = os.path.join(HERE, "_browser_profile")
+PROFILE = browser_env.profile_dir("_browser_profile")
 OUT = os.path.join(HERE, "dy_resolved.json")
 TARGET = sys.argv[1].strip() if len(sys.argv) > 1 else ""
 
@@ -59,25 +60,21 @@ def main():
         print("用法: python dy_resolve_interactive.py <抖音号>")
         return 1
     import creator_capture as cap
-    from selenium import webdriver
-    from selenium.webdriver.edge.options import Options
     from selenium.webdriver.common.by import By
     from selenium.webdriver.common.keys import Keys
 
-    opt = Options()
-    opt.add_argument(f"--user-data-dir={PROFILE}")
-    opt.add_argument("--start-maximized")
-    opt.add_experimental_option("excludeSwitches", ["enable-automation"])
+    browser = browser_env.require_browser("抖音号解析")
+    opt = browser_env.make_options(profile=PROFILE, args=["--start-maximized"])
 
     print("=" * 60)
     print(f"交互式解析抖音号: {TARGET}")
     print("=" * 60)
-    print("即将打开 Edge 并自动输入抖音号搜索。")
+    print(f"即将打开 {browser.get('name') or '浏览器'} 并自动输入抖音号搜索。")
     print("★ 如果弹出滑块验证码，请手动完成（脚本会等待）。")
     print("★ 找到结果后会自动保存，你可以关掉浏览器。")
     print("-" * 60)
 
-    driver = webdriver.Edge(options=opt)
+    driver = browser_env.make_driver(options=opt)
     all_captured = []
     result = None
     try:

@@ -30,6 +30,9 @@ _dy_debug.json
 api_keys.local.json
 proxy.local.json
 
+# 浏览器手动指定配置（含本机路径，不能进仓库）
+browser.json
+
 # ===== 隐私/个人文件 =====
 *.miora
 MAINTENANCE.md

@@ -1,5 +1,36 @@
 # 更新日志
 
+## [1.4.0] - 2026-12-23
+
+### 跨平台适配 + 浏览器泛化
+- 新增 `browser_env.py`：跨平台探测本机 Chromium 系浏览器（Edge / Chrome / Chromium / Brave），
+  支持 `IMG_BROWSER_PATH` 环境变量与 `browser.json` 配置指定；不再写死 Microsoft Edge
+- 独立窗口改用任一 Chromium 系浏览器 `--app=` 打开；一个 Chromium 系都没有时**不再报错退出**，
+  改为用系统默认浏览器打开界面并保持服务运行，页面顶部给出提示
+- 全部 Selenium 调用点（B站辅助登录 / 抖音 / 快手 / 抖音号解析）改用统一驱动工厂：
+  Edge 走 msedgedriver，其它 Chromium 系走 chromedriver（Selenium Manager 自动解析）
+- 找不到 Chromium 系时，辅助登录与博主采集给出明确可操作提示（装 Chrome/Edge/Chromium/Brave 之一
+  或设置 `IMG_BROWSER_PATH`），不再崩溃
+- 界面「登录凭证 → 管理」新增浏览器选择下拉框，可手动切换使用的浏览器
+- 跨平台数据目录：Windows 保持 exe 同级（老用户数据原地不动）；
+  macOS 用 `~/Library/Application Support/图片抓取管理器`；Linux 用 `~/.local/share/image-grabber`；
+  支持 `IMG_DATA_DIR` 覆盖与 `IMG_PORTABLE=1` 便携模式
+- 单实例锁跨平台：Windows 用 msvcrt，POSIX 用 fcntl.flock（此前 macOS/Linux 上单实例完全失效）
+- CDP 调试端口改为动态分配空闲端口，避免固定端口被占导致关窗检测失效
+- 一键更新跨平台：按当前系统/架构挑选 Release 资产
+  （`-win-x64.zip` / `-mac-x64.zip` / `-mac-arm64.zip` / `-linux-x64.tar.gz`），
+  校验 SHA256SUMS.txt；Windows 保留 bat 替换，macOS/Linux 用 os.replace 原子替换并保留 `.old` 回滚；
+  Windows bat 增加「覆盖失败自动回滚」
+- 回退到系统浏览器时新增「退出程序」入口（macOS 的 .app 没有控制台可用）
+- 打包：Windows 保持不变；新增 macOS `.app` bundle + zip（含未签名 Gatekeeper 说明）；
+  新增 Linux tar.gz（含 `.desktop` 桌面项与 `install.sh` 安装脚本）
+- 打包不捆绑任何浏览器，包体体积不受影响
+- 修正 app.py 里「请先双击『抖音登录.bat』」的失效提示（仓库中并无 .bat 文件）
+
+### 隐私与许可
+- 许可与免责声明条款未做任何改动；运行时不新增任何联网上传、统计或 AI 调用
+- `browser.json`（浏览器手动指定配置，含本机路径）已加入 .gitignore
+
 ## [模板] - 2026-12-23
 
 ### AI 声明 + 发布前隐私终审

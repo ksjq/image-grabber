@@ -2,12 +2,15 @@
 # -*- coding: utf-8 -*-
 """博主批量采集 - 平台登录（抖音/快手）
 
-方案B：用持久化 Edge profile 保存登录态，采集器复用该 profile 打开博主主页，
+方案B：用持久化浏览器 profile 保存登录态，采集器复用该 profile 打开博主主页，
 滚动拦截官方作品接口拿视频列表。cookie 只存在本地 _browser_profile/。
 
+浏览器不写死 Edge：自动探测 Edge / Chrome / Chromium / Brave 任一 Chromium 系
+（见 browser_env.py），可用 IMG_BROWSER_PATH 手动指定。
+
 用法：
-    python creator_login.py douyin    # 打开 Edge 登录抖音
-    python creator_login.py kuaishou  # 打开 Edge 登录快手
+    python creator_login.py douyin    # 打开浏览器登录抖音
+    python creator_login.py kuaishou  # 打开浏览器登录快手
 
 登录后 profile 会保留，采集器直接用；登录态过期后重跑本脚本即可。
 """
@@ -21,10 +24,15 @@ try:
 except (AttributeError, ValueError):
     pass
 
+import browser_env
 import runtime_paths as _rp
 HERE = _rp.DATA_DIR
-PROFILE = os.path.join(HERE, "_browser_profile")
 TIMEOUT_SEC = 300  # 5 分钟，够扫码/登录
+
+
+def profile_dir() -> str:
+    """浏览器 profile 目录（按浏览器分目录；Edge 沿用旧目录保住老用户登录态）。"""
+    return browser_env.profile_dir("_browser_profile")
 
 PLATFORMS = {
     "douyin": {"name": "抖音", "url": "https://www.douyin.com/",
@@ -36,9 +44,9 @@ PLATFORMS = {
 
 def profile_ready(platform: str) -> bool:
     """检查该平台的 profile 是否已经登录过（有 Cookies 文件）。"""
-    # Edge 新版把 Cookies 放在 Default/Network/，兼容旧版 Default/
+    # 新版 Chromium 把 Cookies 放在 Default/Network/，兼容旧版 Default/
     for rel in (("Default", "Network", "Cookies"), ("Default", "Cookies")):
-        ck = os.path.join(PROFILE, *rel)
+        ck = os.path.join(profile_dir(), *rel)
         if os.path.exists(ck) and os.path.getsize(ck) > 0:
             return True
     return False
@@ -53,30 +61,26 @@ def run_login(key: str) -> int:
     cfg = PLATFORMS[key]
 
     try:
-        from selenium import webdriver
-        from selenium.webdriver.edge.options import Options
-    except ImportError:
-        print("缺少 selenium，请先运行: pip install selenium")
+        browser = browser_env.require_browser("辅助登录")
+    except browser_env.BrowserUnavailable as e:
+        print(str(e))
         return 1
 
-    os.makedirs(PROFILE, exist_ok=True)
-    options = Options()
-    options.add_argument(f"--user-data-dir={PROFILE}")  # 持久化 profile，保留登录态
-    options.add_argument("--start-maximized")
-    options.add_experimental_option("excludeSwitches", ["enable-automation"])
-    options.add_experimental_option("useAutomationExtension", False)
+    profile = profile_dir()
+    os.makedirs(profile, exist_ok=True)
+    options = browser_env.make_options(profile=profile, args=["--start-maximized"])
 
     print("=" * 60)
     print(f"{cfg['name']} 登录 - 博主批量采集")
     print("=" * 60)
-    print(f"即将打开 Edge，请在页面中登录{cfg['name']}（扫码/密码均可）。")
+    print(f"即将打开 {browser.get('name') or '浏览器'}，请在页面中登录{cfg['name']}（扫码/密码均可）。")
     print("登录成功后直接关掉浏览器窗口即可，profile 会自动保存。")
     print(f"最长等待 {TIMEOUT_SEC // 60} 分钟；超时不影响已保存的登录态。")
     print("-" * 60)
 
     driver = None
     try:
-        driver = webdriver.Edge(options=options)
+        driver = browser_env.make_driver(options=options)
         driver.get(cfg["url"])
         deadline = time.time() + TIMEOUT_SEC
         last_tick = 0
@@ -103,7 +107,7 @@ def run_login(key: str) -> int:
                 driver.quit()
             except Exception:
                 pass
-    print(f"\n完成。采集器会复用 profile: {PROFILE}")
+    print(f"\n完成。采集器会复用 profile: {profile}")
     return 0
 
 

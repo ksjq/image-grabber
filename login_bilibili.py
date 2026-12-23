@@ -6,7 +6,7 @@
     双击 run_bili_login.bat  或  python login_bilibili.py
 
 流程：
-    1. 用本机 Edge 浏览器打开 B站登录页
+    1. 用本机 Chromium 系浏览器（Edge / Chrome / Chromium / Brave 任一）打开 B站登录页
     2. 用户在浏览器里手动登录（扫码 / 账号密码 / 手机验证码都行）
     3. 脚本每 2 秒检测一次 SESSDATA cookie，检测到即登录成功
     4. 自动提取完整 cookie 串，写入 api_keys.json 的 bilibili_cookie
@@ -30,6 +30,7 @@ try:
 except (AttributeError, ValueError):
     pass
 
+import browser_env
 import runtime_paths as _rp
 HERE = _rp.DATA_DIR
 KEYS_PATH = _rp.data_path("api_keys.json")
@@ -60,29 +61,24 @@ def build_cookie_string(cookies: list) -> str:
 
 def main() -> int:
     try:
-        from selenium import webdriver
-        from selenium.webdriver.edge.options import Options
-        from selenium.webdriver.edge.service import Service
-    except ImportError:
-        print("缺少 selenium，请先运行：pip install selenium")
+        browser = browser_env.require_browser("B站辅助登录")
+    except browser_env.BrowserUnavailable as e:
+        print(str(e))
         return 1
 
     print("=" * 60)
     print("B站登录 Cookie 自动提取")
     print("=" * 60)
-    print("即将打开 Edge 浏览器，请在页面中登录 B站（扫码/密码均可）。")
+    print(f"即将打开 {browser.get('name') or '浏览器'}，请在页面中登录 B站（扫码/密码均可）。")
     print(f"脚本会自动检测登录状态，最长等待 {TIMEOUT_SEC // 60} 分钟。")
     print("-" * 60)
 
-    options = Options()
-    options.add_argument("--start-maximized")
     # 不指定 profile，用临时 profile，避免影响日常浏览器数据
-    options.add_experimental_option("excludeSwitches", ["enable-automation"])
-    options.add_experimental_option("useAutomationExtension", False)
+    options = browser_env.make_options(args=["--start-maximized"])
 
     driver = None
     try:
-        driver = webdriver.Edge(options=options)
+        driver = browser_env.make_driver(options=options)
         driver.get("https://www.bilibili.com/")
         print("浏览器已打开。请登录 B站...")
         print("（登录成功后脚本会自动检测并保存，无需手动操作）")
@@ -119,7 +115,8 @@ def main() -> int:
             return 2
     except Exception as exc:
         print(f"浏览器启动/运行失败: {type(exc).__name__}: {str(exc)[:200]}")
-        print("如果提示找不到 WebDriver，请确认 Edge 已安装且为最新版本。")
+        print("如果提示找不到 WebDriver，请确认浏览器已安装且为最新版本"
+              "（Chrome / Edge / Chromium / Brave 任一即可）。")
         return 1
     finally:
         if driver:
