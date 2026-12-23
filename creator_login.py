@@ -85,6 +85,8 @@ def run_login(key: str) -> int:
     print("-" * 60)
 
     driver = None
+    cancelled = False
+    logged_ok = False
     try:
         driver = browser_env.make_driver(options=options)
         driver.get(cfg["url"])
@@ -93,7 +95,11 @@ def run_login(key: str) -> int:
         while time.time() < deadline:
             try:
                 logged = driver.execute_script("return " + cfg["check"])
-            except Exception:
+            except Exception as exc:
+                if browser_env.is_browser_closed(exc):
+                    # 用户把登录窗口关了 → 立刻结束，别空转到超时
+                    cancelled = True
+                    break
                 logged = False
             tick = int(time.time() - deadline + TIMEOUT_SEC)
             if tick // 15 != last_tick // 15:
@@ -103,24 +109,37 @@ def run_login(key: str) -> int:
                 print(f"✓ 检测到{cfg['name']}登录态，profile 已保存。", flush=True)
                 # 给 cookie 持久化一点时间
                 time.sleep(2)
+                logged_ok = True
                 break
             time.sleep(2)
         else:
             print("等待超时。如果已登录，登录态通常也已保存，可直接试采集。", flush=True)
     except Exception as exc:
         # 失败原因要留给上层展示（封装版没有 stdout，print 是看不见的）
-        LAST_ERROR = (str(exc)[:500] if isinstance(exc, browser_env.BrowserLaunchError)
-                      else f"{type(exc).__name__}: {str(exc)[:300]}")
-        print(f"浏览器启动/运行失败: {LAST_ERROR}")
-        raise
+        if browser_env.is_browser_closed(exc):
+            cancelled = True
+            LAST_ERROR = "登录窗口已关闭，本次登录已取消（可直接再点一次「辅助登录」）"
+            print(LAST_ERROR)
+        else:
+            LAST_ERROR = (str(exc)[:500] if isinstance(exc, browser_env.BrowserLaunchError)
+                          else f"{type(exc).__name__}: {str(exc)[:300]}")
+            print(f"浏览器启动/运行失败: {LAST_ERROR}")
+            raise
     finally:
         if driver:
             try:
                 driver.quit()
             except Exception:
                 pass
-    print(f"\n完成。采集器会复用 profile: {profile}")
-    return 0
+    if logged_ok:
+        print(f"\n完成。采集器会复用 profile: {profile}")
+        return browser_env.LOGIN_OK
+    if cancelled:
+        LAST_ERROR = "登录窗口已关闭，本次登录已取消（可直接再点一次「辅助登录」）"
+    else:
+        LAST_ERROR = "等待超时，未检测到登录（浏览器已关闭，可直接再点一次「辅助登录」）"
+    print(LAST_ERROR)
+    return browser_env.LOGIN_CANCELLED
 
 
 def main() -> int:

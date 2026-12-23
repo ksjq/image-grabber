@@ -101,6 +101,32 @@ class BrowserLaunchError(RuntimeError):
     """浏览器/驱动启动失败（提示信息可直接展示给用户）。"""
 
 
+# 用户把登录浏览器窗口关掉时，selenium 抛的异常特征
+_BROWSER_CLOSED_MARKERS = (
+    "no such window", "disconnected", "invalid session id", "target closed",
+    "chrome not reachable", "web view closed", "session deleted",
+    "unable to connect to renderer", "no such frame",
+)
+
+
+def is_browser_closed(exc: Exception) -> bool:
+    """判断异常是不是「用户把浏览器窗口关了」造成的。
+
+    登录轮询里必须区分两种情况：
+      · 页面跳转中的临时报错 → 继续等
+      · 窗口被用户关掉 → 立刻结束登录流程（否则会空转到超时，
+        期间界面一直显示「登录已在进行中」，再点也起不来）
+    """
+    msg = f"{type(exc).__name__}: {exc}".lower()
+    return any(m in msg for m in _BROWSER_CLOSED_MARKERS)
+
+
+# 登录流程的退出码
+LOGIN_OK = 0
+LOGIN_FAILED = 1
+LOGIN_CANCELLED = 2       # 用户关掉了登录浏览器窗口
+
+
 # ------------------------------------------------------------------ 基础工具
 
 def platform_key() -> str:

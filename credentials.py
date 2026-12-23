@@ -118,7 +118,9 @@ def login_async(platform: str) -> dict:
     with _state_lock:
         cur = LOGIN_STATE.get(platform, {})
         if cur.get("status") == "running":
-            return {"ok": False, "reason": "该平台登录已在进行中"}
+            return {"ok": False,
+                    "reason": "该平台登录已在进行中（登录浏览器还开着，"
+                              "先把它关掉或等本次结束后再试）"}
         LOGIN_STATE[platform] = {"status": "running",
                                  "detail": f"正在打开 {bname}，请扫码登录…"}
 
@@ -135,6 +137,13 @@ def login_async(platform: str) -> dict:
                 # 直接调内部逻辑，不依赖 sys.argv
                 rc = cl.run_login(platform)
                 detail = getattr(cl, "LAST_ERROR", "")
+            if rc == 2:
+                # 用户关掉了登录窗口 → 如实报「已取消」，界面可以马上再点一次
+                with _state_lock:
+                    LOGIN_STATE[platform] = {
+                        "status": "cancelled",
+                        "detail": detail or "登录窗口已关闭，本次登录已取消"}
+                return
             if rc != 0:
                 # 之前失败也报「登录完成」，等于骗用户；这里如实报错
                 with _state_lock:
