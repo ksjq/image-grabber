@@ -91,7 +91,7 @@ def check(ver, repo):
         ok = False
 
     # 发布资产
-    zip_path = os.path.join(HERE, "release", f"图片抓取管理器-v{ver}-win-x64.zip")
+    zip_path = os.path.join(HERE, "release", f"image-grabber-v{ver}-win-x64.zip")
     sums = os.path.join(HERE, "release", "SHA256SUMS.txt")
     if os.path.exists(zip_path):
         print(f"✓ 发布包: {os.path.getsize(zip_path)/1024/1024:.1f} MB")
@@ -127,7 +127,7 @@ def main():
         return 1
 
     tag = f"v{ver}"
-    zip_path = os.path.join("release", f"图片抓取管理器-v{ver}-win-x64.zip")
+    zip_path = os.path.join("release", f"image-grabber-v{ver}-win-x64.zip")
     sums = os.path.join("release", "SHA256SUMS.txt")
 
     print("\n" + "=" * 60)

@@ -44,7 +44,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| `图片抓取管理器-v{{VERSION}}-win-x64.zip` | 完整包（安装器 + 主程序 + 空配置模板） |
+| `image-grabber-v{{VERSION}}-win-x64.zip` | 完整包（安装器 + 主程序 + 空配置模板） |
 | `SHA256SUMS.txt` | 校验和 |
 
 1. 下载 zip 并解压（**不要放在 C:\Program Files**，避免权限问题）
@@ -56,7 +56,7 @@
 ### 校验下载
 
 ```powershell
-Get-FileHash .\图片抓取管理器-v{{VERSION}}-win-x64.zip -Algorithm SHA256
+Get-FileHash .\image-grabber-v{{VERSION}}-win-x64.zip -Algorithm SHA256
 ```
 
 对比 `SHA256SUMS.txt` 中的值（本版：`{{SHA256}}`）。

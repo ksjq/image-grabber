@@ -37,7 +37,7 @@
 
 ## 一键安装（Windows）
 
-1. 到 [Releases](../../releases) 下载最新版 `图片抓取管理器-vX.Y.Z-win-x64.zip`
+1. 到 [Releases](../../releases) 下载最新版 `image-grabber-vX.Y.Z-win-x64.zip`
 2. 解压到任意目录
 3. 双击 **`安装器.exe`** → 选择安装目录（可改）→ 点「安装」
 4. 安装器会自动创建桌面和开始菜单快捷方式，并注册到「设置 → 应用」

@@ -2,7 +2,7 @@
 """生成 GitHub Release 发布包：zip + SHA256SUMS.txt。
 
 用法：python make_release.py [版本号，默认读 version.py]
-产物：release/图片抓取管理器-vX.Y.Z-win-x64.zip + release/SHA256SUMS.txt
+产物：release/image-grabber-vX.Y.Z-win-x64.zip + release/SHA256SUMS.txt
 """
 import hashlib
 import os
@@ -31,7 +31,7 @@ def main():
         return 1
 
     os.makedirs(OUT, exist_ok=True)
-    zip_name = f"图片抓取管理器-v{ver}-win-x64.zip"
+    zip_name = f"image-grabber-v{ver}-win-x64.zip"
     zip_path = os.path.join(OUT, zip_name)
 
     # zip 内容：安装器 + 主程序 + 空配置模板 + 说明（不含任何用户数据）

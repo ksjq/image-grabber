@@ -28,10 +28,10 @@ python build.py
 ```powershell
 # 打包成 zip（exe + 空配置模板 + 说明）
 Compress-Archive -Path dist\图片抓取管理器.exe, api_keys.json, proxy.json, README.md `
-                 -DestinationPath 图片抓取管理器-v1.0.0-win-x64.zip
+                 -DestinationPath image-grabber-v1.0.0-win-x64.zip
 
 # 生成 SHA256SUMS.txt
-Get-FileHash .\图片抓取管理器-v1.0.0-win-x64.zip -Algorithm SHA256 |
+Get-FileHash .\image-grabber-v1.0.0-win-x64.zip -Algorithm SHA256 |
   ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
   Out-File -Encoding utf8 SHA256SUMS.txt
 ```
@@ -51,7 +51,7 @@ git push origin v1.0.0
 gh release create v1.0.0 `
   --title "图片抓取管理器 v1.0.0" `
   --notes-file CHANGELOG.md `
-  图片抓取管理器-v1.0.0-win-x64.zip SHA256SUMS.txt
+  image-grabber-v1.0.0-win-x64.zip SHA256SUMS.txt
 ```
 
 网页方式：仓库 → Releases → Draft a new release → 填 tag/title/说明 → 上传 zip 和 SHA256SUMS.txt → Publish。
