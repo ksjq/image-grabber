@@ -16,7 +16,7 @@
 
 | 项目 | 支持情况 |
 |---|---|
-| 操作系统 | **Windows 10 / 11 x64**、**macOS 12+（Intel x64 / Apple Silicon arm64）**、**Linux x64**（Ubuntu 22.04+ / Debian 12+ 等） |
+| 操作系统 | **Windows 10 / 11 x64**（本版提供安装包）；**macOS 12+（Intel / Apple Silicon）**、**Linux x64** 代码已适配，安装包暂未提供（需在对应系统按 README 自行构建） |
 | 浏览器 | **Chrome / Edge / Chromium / Brave 任一 Chromium 系浏览器即可**（程序自动探测，不强制 Edge）；可用 `IMG_BROWSER_PATH` 指定 |
 | 不依赖浏览器 | 手动填入 Cookie / 填写图源 API Key 时无需打开浏览器；**没有 Chromium 系时主界面仍可用**（改用系统默认浏览器打开） |
 | 运行环境 | 无需 Python、yt-dlp 或管理员权限（运行库已打包） |
@@ -27,7 +27,7 @@
 
 ### 本次更新
 
-- **跨平台**：新增 macOS（Intel / Apple Silicon）与 Linux x64 版本，Windows 体验保持不变
+- **跨平台适配（代码完成）**：新增 macOS（Intel / Apple Silicon）与 Linux x64 支持，Windows 体验保持不变；**本版仅提供 Windows 安装包**，macOS / Linux 安装包需在对应系统按 README 自行构建
 - **浏览器泛化**：不再写死 Microsoft Edge，自动探测 Chrome / Edge / Chromium / Brave 任一；
   一个 Chromium 系都没有时不再报错退出，改用系统默认浏览器打开界面并保持服务运行
 - 辅助登录与博主采集（抖音 / 快手 / B站）改用统一的 Chromium 驱动工厂，
@@ -51,29 +51,20 @@
 
 | 文件 | 平台 | 说明 |
 |---|---|---|
-| `image-grabber-v{{VERSION}}-win-x64.zip` | Windows 10/11 x64 | 完整包（安装器 + 主程序 + 空配置模板） |
-| `image-grabber-v{{VERSION}}-mac-x64.zip` | macOS 12+ Intel | `.app` 包 |
-| `image-grabber-v{{VERSION}}-mac-arm64.zip` | macOS 12+ Apple Silicon | `.app` 包 |
-| `image-grabber-v{{VERSION}}-linux-x64.tar.gz` | Linux x64 | 二进制 + 桌面项 + 安装脚本 |
+| `image-grabber-v{{VERSION}}-win-x64.zip` | Windows 10/11 x64 | 完整包（安装器 + uninst.exe + 主程序 + 空配置模板） |
 | `SHA256SUMS.txt` | 全部 | 校验和（每行含对应文件名） |
+
+> macOS（`-mac-x64.zip` / `-mac-arm64.zip`）与 Linux（`-linux-x64.tar.gz`）的安装包**本版暂未提供**，代码与打包脚本已就绪，可在对应系统按 README 的「打包」章节自行构建。
 
 **Windows**：下载 zip → 解压 → 双击 `安装器.exe` → 选安装目录 → 安装；
 也可以不安装，直接双击 zip 里的 `图片抓取管理器.exe` 绿色运行。
 
-**macOS**：下载对应芯片的 zip → 解压得到 `图片抓取管理器.app` → 拖进「应用程序」→
-首次打开若提示「无法验证开发者」，**右键点「打开」**（本程序未做苹果代码签名），
-或执行 `xattr -dr com.apple.quarantine "/Applications/图片抓取管理器.app"`。
-
-**Linux**：下载 tar.gz → 解压 → `sh install.sh`（装到 `~/.local`，不需要 root）→ 运行 `image-grabber`。
+**macOS / Linux（自行构建后）**：macOS 得到 `图片抓取管理器.app`，首次打开若提示「无法验证开发者」需右键「打开」或 `xattr -dr com.apple.quarantine`；Linux 解压后执行 `sh install.sh` 装到 `~/.local`。
 
 ### 校验下载
 
 ```powershell
 Get-FileHash .\image-grabber-v{{VERSION}}-win-x64.zip -Algorithm SHA256
-```
-
-```bash
-sha256sum image-grabber-v{{VERSION}}-linux-x64.tar.gz
 ```
 
 对比 `SHA256SUMS.txt` 中对应文件名的值（本版 Windows 包：`{{SHA256}}`）。
@@ -115,6 +106,13 @@ sha256sum image-grabber-v{{VERSION}}-linux-x64.tar.gz
 本项目在功能设计、发布流程与文档结构上参考了许多公开的开源项目（完整清单见仓库 [`REFERENCES.md`](https://github.com/ksjq/image-grabber/blob/main/REFERENCES.md)），仅借鉴其结构与工程实践，未复制其代码或文案。
 
 若相关权利人认为本项目存在侵权或不当引用，请通过仓库 Issues 联系，核实后会立即修改或删除相关内容。本项目与所参考的项目及平台无任何隶属、合作或背书关系。
+
+### 关于维护（作者说明）
+
+- 作者是**学生**，精力和金钱都不多，本项目是业余时间做的免费工具，**不保证持续维护**。
+- 作者只对部分功能做了简单测试，并修复了一些比较明显的 bug；**未做全面、系统的测试**，可能存在尚未发现的问题。
+- 后续的 bug 修复与功能更新**随缘进行**，不承诺固定更新频率，也不保证能及时回复或处理所有 Issue。
+- 欢迎提 Issue 反馈问题，但请理解作者能力与时间有限；使用前请自行评估风险并备份重要数据。
 
 ### 问题反馈
 
