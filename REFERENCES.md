@@ -27,6 +27,7 @@
 | 项目 | 参考文件 | 借鉴点 |
 |---|---|---|
 | [yuzi-ska/OCR-Finder](https://github.com/yuzi-ska/OCR-Finder/blob/main/SPEC.md) | `SPEC.md` | 多关键词匹配模式（and/or/not、逗号/分号分隔、默认 or）启发了本项目的「任一命中 / 全部命中 / 模糊片段」三模式 |
+| [1327976509/multi-platform-downloader](https://github.com/1327976509/multi-platform-downloader) | `engines/bilibili/b23_dl.py` | B站匿名会话初始化顺序（首页 → `x/frontend/finger/spi` 取 buvid3/buvid4 → 空间页）用于避开 412/-352 风控；动态图文抓取思路（`x/polymer/web-dynamic/v1/feed/space` 列表 → `MAJOR_TYPE_DRAW` 取 `draw.items[].src`、`MAJOR_TYPE_OPUS` 取 `opus.pics[].url`）。该仓库原名 `bilibili-downloader`，2026-12-17 改名为现名 |
 
 ---
 

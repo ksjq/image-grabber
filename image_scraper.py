@@ -924,7 +924,7 @@ def _bili_init_cookies(session: requests.Session) -> None:
     优先用登录 cookie（配置 IMG_BILIBILI_COOKIE 或 api_keys.json 的 bilibili_cookie，
     形如 "SESSDATA=xxx; bili_jct=xxx; buvid3=xxx"），可显著提升动态/搜索成功率
     （实测匿名仅 2/5，登录接近 100%）。未配置时退回匿名 cookies（buvid3/b_nut），
-    方法来自 GitHub 项目 1327976509/bilibili-downloader：访问首页+nav+fingerprint。
+    方法来自 GitHub 项目 1327976509/multi-platform-downloader（原名 bilibili-downloader）：访问首页+nav+fingerprint。
     惰性执行，每个 session 只做一次（用属性标记）。
     """
     if getattr(session, "_bili_cookies_ready", False):
@@ -1015,7 +1015,7 @@ def fetch_bilibili_dynamic_page(
     """B站用户动态图集（代理解锁）：按 UID 抓动态里的图文照片。
 
     keyword 为 B站用户 UID（纯数字，可从空间页 URL /space/<uid> 获取）。
-    方法参考 GitHub 1327976509/bilibili-downloader：
+    方法参考 GitHub 1327976509/multi-platform-downloader（原名 bilibili-downloader）：
     先初始化匿名 cookies，再调 feed/space 列动态，提取 MAJOR_TYPE_DRAW 的
     draw.items[].src；也顺带取 MAJOR_TYPE_ARCHIVE 的视频封面。
     """
