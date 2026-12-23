@@ -52,8 +52,13 @@ def profile_ready(platform: str) -> bool:
     return False
 
 
+LAST_ERROR = ""
+
+
 def run_login(key: str) -> int:
     """执行登录流程（供命令行和封装版 API 共用）。"""
+    global LAST_ERROR
+    LAST_ERROR = ""
     key = str(key or "").lower()
     if key not in PLATFORMS:
         print(f"不支持的平台: {key}")
@@ -63,7 +68,8 @@ def run_login(key: str) -> int:
     try:
         browser = browser_env.require_browser("辅助登录")
     except browser_env.BrowserUnavailable as e:
-        print(str(e))
+        LAST_ERROR = str(e)[:400]
+        print(LAST_ERROR)
         return 1
 
     profile = profile_dir()
@@ -101,6 +107,12 @@ def run_login(key: str) -> int:
             time.sleep(2)
         else:
             print("等待超时。如果已登录，登录态通常也已保存，可直接试采集。", flush=True)
+    except Exception as exc:
+        # 失败原因要留给上层展示（封装版没有 stdout，print 是看不见的）
+        LAST_ERROR = (str(exc)[:500] if isinstance(exc, browser_env.BrowserLaunchError)
+                      else f"{type(exc).__name__}: {str(exc)[:300]}")
+        print(f"浏览器启动/运行失败: {LAST_ERROR}")
+        raise
     finally:
         if driver:
             try:

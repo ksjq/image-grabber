@@ -84,6 +84,50 @@ def _add_readme(z):
         z.write(p, "README.md")
 
 
+# 打包后的 exe 里必须存在的 selenium 关键模块
+# （少了它们 → `from selenium import webdriver` 在打包版直接 ImportError，
+#   表现为「辅助登录拉不起浏览器」；v1.3.8 就是这么坏的）
+REQUIRED_SELENIUM_MODULES = (
+    "selenium.webdriver",
+    "selenium.webdriver.common.selenium_manager",
+    "selenium.webdriver.common.driver_finder",
+    "selenium.webdriver.common.service",
+    "selenium.webdriver.chromium.webdriver",
+    "selenium.webdriver.edge.webdriver",
+    "selenium.webdriver.chrome.webdriver",
+    "selenium.webdriver.remote.client_config",
+    "selenium.webdriver.support.ui",
+)
+
+
+def check_exe_modules(exe_path: str) -> str:
+    """检查 exe 的 PYZ 里是否含关键 selenium 模块。返回缺失说明（空串=全部齐了）。"""
+    try:
+        from PyInstaller.archive.readers import CArchiveReader, ZlibArchiveReader
+    except ImportError:
+        return ""      # 没装 PyInstaller 就跳过检查，不拦打包
+    try:
+        import tempfile
+        arch = CArchiveReader(exe_path)
+        raw = arch.extract("PYZ.pyz")
+        tmp = os.path.join(tempfile.gettempdir(), "_ig_pyz_check.pyz")
+        with open(tmp, "wb") as fh:
+            fh.write(raw)
+        z = ZlibArchiveReader(tmp)
+        names = set(z.toc)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    except Exception as e:
+        return f"（无法读取 exe 内部结构：{type(e).__name__}）"
+    missing = [m for m in REQUIRED_SELENIUM_MODULES if m not in names]
+    if missing:
+        return ("exe 里缺少 selenium 模块：" + "、".join(missing)
+                + "。打包时需加 --collect-all selenium，否则打包版无法启动浏览器自动化。")
+    return ""
+
+
 def _installer_stale_reason() -> str:
     """检查安装器 / 独立卸载程序是否落后于 version.py / installer.py。
 
@@ -127,6 +171,11 @@ def build_windows(ver):
         print(f"✗ 安装器已过期（{stale}）：安装器里冻结的还是旧版本号，")
         print("  打出来的包会让用户看到「升级到 <旧版本>」。请先重打安装器与独立卸载程序：")
         print("  " + INSTALLER_BUILD_CMD)
+        return None
+    missing = check_exe_modules(exe)
+    if missing:
+        print("✗ " + missing)
+        print("  请用 python build.py 重新打包（build.py 已加 --collect-all selenium）。")
         return None
     name = f"image-grabber-v{ver}-win-x64.zip"
     path = os.path.join(OUT, name)

@@ -97,6 +97,10 @@ class BrowserUnavailable(RuntimeError):
         self.hint = message or NO_CHROMIUM_HINT
 
 
+class BrowserLaunchError(RuntimeError):
+    """浏览器/驱动启动失败（提示信息可直接展示给用户）。"""
+
+
 # ------------------------------------------------------------------ 基础工具
 
 def platform_key() -> str:
@@ -489,7 +493,8 @@ def make_driver(options=None, profile: str = "", args=(), headless: bool = False
                 exclude_automation: bool = True, kind: str = ""):
     """创建 Selenium 驱动实例。
 
-    找不到 Chromium 系浏览器时抛 :class:`BrowserUnavailable`（提示可直接展示）。
+    找不到 Chromium 系浏览器时抛 :class:`BrowserUnavailable`（提示可直接展示）；
+    驱动启动失败抛 :class:`BrowserLaunchError`（带上原始错误与排查建议）。
     """
     b = detect()
     if not b or not b.get("path"):
@@ -504,10 +509,56 @@ def make_driver(options=None, profile: str = "", args=(), headless: bool = False
         raise BrowserUnavailable(
             "缺少 selenium 组件，无法启动浏览器自动化。"
             "请在源码环境运行：pip install selenium")
-    if kind == KIND_EDGE:
-        return webdriver.Edge(options=options)
-    # Chrome / Chromium / Brave 都走 chromedriver（Brave 是 Chromium 改版）
-    return webdriver.Chrome(options=options)
+    try:
+        if kind == KIND_EDGE:
+            return webdriver.Edge(options=options)
+        # Chrome / Chromium / Brave 都走 chromedriver（Brave 是 Chromium 改版）
+        return webdriver.Chrome(options=options)
+    except Exception as exc:
+        raise BrowserLaunchError(_launch_error_text(exc, b, kind))
+
+
+def _unwrap(exc: Exception, depth: int = 6) -> list:
+    """展开异常链，拿到真正的根因（selenium 会把细节包在 __cause__ 里）。"""
+    chain = []
+    cur = exc
+    while cur is not None and len(chain) < depth:
+        text = f"{type(cur).__name__}: {str(cur)[:300]}"
+        if text not in chain:
+            chain.append(text)
+        nxt = cur.__cause__ or cur.__context__
+        if nxt is cur:
+            break
+        cur = nxt
+    return chain
+
+
+def _launch_error_text(exc: Exception, browser: dict, kind: str) -> str:
+    """把驱动启动失败翻译成可操作的提示。"""
+    chain = _unwrap(exc)
+    detail = "\n".join(f"  · {c}" for c in chain)
+    tips = [
+        "浏览器辅助登录启动失败。",
+        f"检测到的浏览器：{browser.get('name') or kind}（{browser.get('path') or '未知'}）",
+        "原因链：",
+        detail,
+    ]
+    low = " ".join(chain).lower()
+    if "unable to obtain driver" in low:
+        tips.append("→ 驱动（msedgedriver / chromedriver）没匹配上浏览器版本。")
+        tips.append("   办法一：升级浏览器到最新版后重试（驱动会自动重新下载）。")
+        tips.append("   办法二：设置 IMG_BROWSER_PATH 指向别的 Chromium 系浏览器。")
+        tips.append("   办法三：若提示网络/代理问题，先让浏览器能正常联网再试。")
+    elif "session not created" in low or "no such file" in low:
+        tips.append("→ 浏览器本体启动失败（可能是 profile 目录被占用或无写入权限）。")
+        tips.append("   可关闭其它用同一 profile 的浏览器窗口后重试。")
+    elif "connection refused" in low or "timed out" in low or "timedout" in low:
+        tips.append("→ 驱动服务没起来（可能被安全软件拦截），请允许该程序运行后重试。")
+    elif "permission" in low or "access is denied" in low:
+        tips.append("→ 权限不足，换个数据目录或以管理员身份重试。")
+    else:
+        tips.append("可尝试：升级浏览器到最新版，或设置 IMG_BROWSER_PATH 指向别的 Chromium 系浏览器。")
+    return "\n".join(tips)
 
 
 def require_browser(action: str = "该功能") -> dict:

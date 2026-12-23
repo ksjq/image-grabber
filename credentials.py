@@ -124,18 +124,29 @@ def login_async(platform: str) -> dict:
 
     def _worker():
         try:
+            rc = 0
+            detail = ""
             if platform == "bilibili":
                 import login_bilibili as lb
-                lb.main()   # 打开浏览器，检测 SESSDATA，保存到 api_keys.json
+                rc = lb.main()
+                detail = getattr(lb, "LAST_ERROR", "")
             else:
                 import creator_login as cl
                 # 直接调内部逻辑，不依赖 sys.argv
-                cl.run_login(platform)
+                rc = cl.run_login(platform)
+                detail = getattr(cl, "LAST_ERROR", "")
+            if rc != 0:
+                # 之前失败也报「登录完成」，等于骗用户；这里如实报错
+                with _state_lock:
+                    LOGIN_STATE[platform] = {
+                        "status": "error",
+                        "detail": detail or "浏览器启动失败（详情见日志）"}
+                return
             with _state_lock:
                 LOGIN_STATE[platform] = {"status": "done", "detail": "登录完成"}
         except Exception as e:
             with _state_lock:
-                LOGIN_STATE[platform] = {"status": "error", "detail": f"{type(e).__name__}: {str(e)[:100]}"}
+                LOGIN_STATE[platform] = {"status": "error", "detail": f"{type(e).__name__}: {str(e)[:300]}"}
 
     threading.Thread(target=_worker, daemon=True).start()
     return {"ok": True, "msg": f"已启动辅助登录，请在 {bname} 窗口中完成扫码"}

@@ -59,11 +59,17 @@ def build_cookie_string(cookies: list) -> str:
     return "; ".join(f"{k}={v}" for k, v in wanted.items())
 
 
+LAST_ERROR = ""
+
+
 def main() -> int:
+    global LAST_ERROR
+    LAST_ERROR = ""
     try:
         browser = browser_env.require_browser("B站辅助登录")
     except browser_env.BrowserUnavailable as e:
-        print(str(e))
+        LAST_ERROR = str(e)[:400]
+        print(LAST_ERROR)
         return 1
 
     print("=" * 60)
@@ -114,7 +120,10 @@ def main() -> int:
             print("提示：可在空闲时重新运行本脚本。")
             return 2
     except Exception as exc:
-        print(f"浏览器启动/运行失败: {type(exc).__name__}: {str(exc)[:200]}")
+        LAST_ERROR = (f"{type(exc).__name__}: {str(exc)[:300]}"
+                      if not isinstance(exc, browser_env.BrowserLaunchError)
+                      else str(exc)[:500])
+        print(f"浏览器启动/运行失败: {LAST_ERROR}")
         print("如果提示找不到 WebDriver，请确认浏览器已安装且为最新版本"
               "（Chrome / Edge / Chromium / Brave 任一即可）。")
         return 1

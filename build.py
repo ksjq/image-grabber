@@ -50,6 +50,13 @@ EXCLUDES = [
     "tkinter", "matplotlib", "scipy", "pandas",
 ]
 
+# selenium 内部是层层传递导入（selenium.webdriver → chromium → common.service
+# → driver_finder → selenium_manager …），只写 --hidden-import selenium 会漏掉
+# 大部分子模块：打包后 `from selenium import webdriver` 直接 ImportError，
+# 表现为「辅助登录拉不起浏览器」。--collect-all selenium 一次收全
+# （含各平台的 selenium-manager 二进制）。
+COLLECT_ALL = ["selenium"]
+
 
 def platform_key() -> str:
     if sys.platform.startswith("win"):
@@ -159,6 +166,8 @@ def build():
             print(f"[警告] 缺少资源: {src}")
     for mod in HIDDEN_IMPORTS:
         cmd += ["--hidden-import", mod]
+    for mod in COLLECT_ALL:
+        cmd += ["--collect-all", mod]
     for mod in EXCLUDES:
         cmd += ["--exclude-module", mod]
     cmd.append(os.path.join(HERE, ENTRY))

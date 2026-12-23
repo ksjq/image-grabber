@@ -36,6 +36,14 @@
 - 修复卸载程序正在运行时无法删除自己的问题（改由临时 bat 在进程退出后清理）
 - 注册表 `Publisher` 由 `Open Source` 改为程序名（本项目保留所有权利，并非开源许可）
 
+### 修复
+- **打包版「辅助登录拉不起浏览器」**（v1.3.8 起就存在）：PyInstaller 只把 selenium 的
+  16/335 个模块打进了 exe（`selenium_manager` / `driver_finder` / `common.service`
+  / `edge.webdriver` / `remote.*` / `support.*` 全缺），打包版 `from selenium import webdriver`
+  直接 ImportError → 浏览器永远起不来，而源码运行却正常。改用 `--collect-all selenium` 修好；
+  `make_release.py` 增加闸门：打包前校验 exe 内关键 selenium 模块，缺失就拒绝打包
+- 辅助登录失败不再误报「登录完成」：现在如实显示错误（含 selenium 异常链的根因）与处理建议
+
 ### 隐私与许可
 - 许可与免责声明条款未做任何改动；运行时不新增任何联网上传、统计或 AI 调用
 - `browser.json`（浏览器手动指定配置，含本机路径）已加入 .gitignore
