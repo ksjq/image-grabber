@@ -1,0 +1,51 @@
+# ===== 构建产物（发布时只放 GitHub Releases，不进仓库）=====
+build/
+build_inst/
+dist/
+release/
+_verify_clean/
+_updates/
+*.spec
+*.exe
+*.zip
+
+# ===== 用户数据（绝对不能进仓库）=====
+manager.db
+manager.db-shm
+manager.db-wal
+gallery/
+_video_cache/
+_browser_profile/
+_app_window_profile/
+_wm_preview/
+.app.lock
+.app.port
+_diag_*
+_test_*
+dy_resolved.json
+_dy_debug.json
+
+# ===== 真实配置（含 API key / cookie / 代理，绝对不能进仓库）=====
+# 仓库里 api_keys.json / proxy.json 只保留空模板；填了真实值后请勿提交（可用 git update-index --skip-worktree 锁定）
+api_keys.local.json
+proxy.local.json
+
+# ===== 隐私/个人文件 =====
+*.miora
+MAINTENANCE.md
+.workbuddy/
+memory/
+*.log
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ===== 编辑器/系统 =====
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

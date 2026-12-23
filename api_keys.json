@@ -1,0 +1,9 @@
+{
+  "_说明": "可选图源 API key。留空则跳过对应图源，不影响其它功能。也可改用环境变量 IMG_<名称>_KEY。",
+  "pixabay": "",
+  "unsplash": "",
+  "gelbooru": "",
+  "wallhaven": "",
+  "_bilibili_cookie说明": "B站高画质需要登录 Cookie。可在界面点「登录」生成，或填 IMG_BILIBILI_COOKIE 环境变量。不要把 cookie 提交到公开仓库。",
+  "bilibili_cookie": ""
+}

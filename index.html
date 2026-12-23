@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>图片抓取管理器</title>
+  <link rel="stylesheet" href="/static/style.css?v=1.3.9">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-icon">▦</span>
+        <div>
+          <div class="brand-name">图片抓取管理器</div>
+          <div class="brand-sub">Scraper Studio <span class="ver-badge" id="verBadge">v--</span></div>
+        </div>
+      </div>
+      <nav class="nav">
+        <button class="nav-item active" data-view="dashboard"><span class="ni">◫</span>概览</button>
+        <button class="nav-item" data-view="tasks"><span class="ni">≡</span>抓取任务</button>
+        <button class="nav-item" data-view="images"><span class="ni">▤</span>图片库</button>
+        <button class="nav-item" data-view="video"><span class="ni">▷</span>视频截帧</button>
+        <button class="nav-item" data-view="runs"><span class="ni">◷</span>执行日志</button>
+      </nav>
+      <div class="update-banner hidden" id="updateBanner">
+        <div class="ub-title">🆕 发现新版本</div>
+        <div class="ub-detail" id="updateDetail"></div>
+        <div class="ub-detail" id="updateNotes" style="margin-top:4px;max-height:60px;overflow:auto"></div>
+        <div class="ub-actions">
+          <button class="btn primary" id="updateAutoBtn" style="padding:5px 14px;font-size:12px">一键更新</button>
+          <a class="ub-link" id="updateLink" href="#" target="_blank">手动下载 →</a>
+        </div>
+        <div class="ub-progress hidden" id="updateProgress">
+          <div class="pbar"><div class="pbar-fill" id="updateBar" style="width:0%"></div></div>
+          <div class="ub-pmsg" id="updateMsg"></div>
+        </div>
+      </div>
+      <div class="sidebar-foot">
+        <div class="compliance">仅供个人合法素材整理<br>请尊重版权与肖像权</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="crumb"><span id="viewTitle">概览</span></div>
+        <div class="top-actions">
+          <button class="btn ghost" id="refreshBtn" title="刷新">⟳ 刷新</button>
+          <button class="btn primary" id="newTaskBtn">＋ 新建任务</button>
+        </div>
+      </header>
+
+      <div class="content">
+        <!-- 概览 -->
+        <section class="view" id="view-dashboard">
+          <div class="stats-grid" id="statsGrid"></div>
+          <div class="panel">
+            <div class="panel-head"><h3>最近抓取</h3></div>
+            <div id="recentRuns" class="run-list"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>快速开始</h3></div>
+            <p class="muted">点击右上角「新建任务」，填写作者名或关键词即可开始抓取。任务会在后台执行，抓取结果自动归类到图片库。</p>
+          </div>
+        </section>
+
+        <!-- 任务 -->
+        <section class="view hidden" id="view-tasks">
+          <div class="toolbar">
+            <input class="input" id="taskSearch" placeholder="搜索任务名称...">
+          </div>
+          <div class="task-grid" id="taskGrid"></div>
+        </section>
+
+        <!-- 图片 -->
+        <section class="view hidden" id="view-images">
+          <div class="toolbar">
+            <input class="input" id="imgSearch" placeholder="搜索作者...">
+            <select class="input" id="imgAuthor"><option value="">全部作者</option></select>
+            <select class="input" id="imgTask"><option value="">全部任务</option></select>
+            <select class="input" id="imgRes" title="按分辨率筛选">
+              <option value="">全部分辨率</option>
+              <option value="sd">标清以上 ≥640</option>
+              <option value="720p">720P 以上</option>
+              <option value="1080p">1080P 以上</option>
+              <option value="2k">2K 以上</option>
+              <option value="4k">4K</option>
+              <option value="portrait">仅竖屏</option>
+              <option value="landscape">仅横屏</option>
+            </select>
+            <select class="input" id="imgSort" title="排序方式">
+              <option value="newest">最新优先</option>
+              <option value="oldest">最早优先</option>
+              <option value="largest">分辨率最高</option>
+              <option value="smallest">分辨率最低</option>
+              <option value="author">按作者</option>
+            </select>
+            <select class="input" id="imgComp" title="按人像构图筛选">
+              <option value="">全部构图</option>
+              <option value="headshot">头像/特写</option>
+              <option value="halfbody">半身人像</option>
+              <option value="fullbody">全身人像</option>
+              <option value="unknown">未分类</option>
+            </select>
+            <select class="input" id="imgSuspect" title="按疑似标记筛选">
+              <option value="">全部（含疑似）</option>
+              <option value="0">排除疑似</option>
+              <option value="1">仅看疑似</option>
+            </select>
+            <button class="btn ghost" id="classifyBtn" title="分析图片构图并归类">整理构图</button>
+            <label class="check" title="勾选后重新分析所有图片（含已分类的）"><input type="checkbox" id="classifyForce"> 重算全部</label>
+            <button class="btn ghost" id="blacklistBtn" title="管理用户自定义黑名单">黑名单管理</button>
+            <label class="check"><input type="checkbox" id="imgFav"> 仅收藏</label>
+            <label class="check" title="选中/取消当前加载的全部图片"><input type="checkbox" id="selectAllBtn"> 全选</label>
+            <button class="btn ghost" id="invertSelBtn" title="反转当前选中状态">反选</button>
+            <button class="btn danger ghost" id="bulkDeleteBtn" disabled>删除选中</button>
+            <button class="btn ghost" id="cleanNonPortraitBtn">清理非人像</button>
+            <span class="spacer"></span>
+            <span class="muted" id="imgCount"></span>
+          </div>
+          <div class="image-grid" id="imageGrid"></div>
+          <div class="empty hidden" id="imgEmpty">暂无图片，去「抓取任务」执行一次抓取吧。</div>
+        </section>
+
+        <!-- 视频截帧 -->
+        <section class="view hidden" id="view-video">
+          <div class="tabs-bar">
+            <button class="tab-btn active" data-tab="single">▷ 单个视频截帧</button>
+            <button class="tab-btn" data-tab="creator">▦ 博主视频批量</button>
+            <button class="tab-btn" data-tab="cache">▤ 缓存管理</button>
+          </div>
+
+          <!-- Tab: 博主视频批量 -->
+          <div class="tab-panel hidden" id="tab-creator">
+            <div class="panel" style="margin-bottom:14px">
+              <div class="toolbar" style="flex-wrap:wrap;gap:8px">
+                <select class="input" id="creatorPlatform" title="主动选择 UID 所属站点，避免数字 UID 误判" style="width:120px">
+                  <option value="auto">自动识别</option>
+                  <option value="bilibili">B站</option>
+                  <option value="douyin">抖音</option>
+                  <option value="kuaishou">快手</option>
+                </select>
+                <input class="input" id="creatorUid" placeholder="博主 UID/主页链接：B站 UID · 抖音 sec_uid/主页 · 快手 userId/主页" style="flex:1;min-width:220px">
+                <button class="btn ghost" id="creatorVerifyBtn">① 查作者</button>
+                <button class="btn primary hidden" id="creatorLoadBtn">② 确认并抓封面</button>
+                <span class="muted" id="creatorStat"></span>
+              </div>
+              <div class="cred-panel">
+                <div class="cred-head">
+                  <b>登录凭证</b>
+                  <button class="btn ghost" id="credRefreshBtn" style="padding:3px 10px;font-size:11px">刷新状态</button>
+                  <button class="btn ghost" id="credPanelToggleBtn" style="padding:3px 10px;font-size:11px">管理 ▾</button>
+                </div>
+                <div class="login-status" id="creatorLoginStatus"></div>
+                <div class="cred-body hidden" id="credBody">
+                  <div class="hint" style="margin:6px 0">
+                    <b>辅助登录</b>：点按钮会打开 Edge，扫码/密码登录后关闭窗口即可（凭证只存本机）。<br>
+                    <b>手动填入</b>：B站可粘贴 Cookie 字符串；抖音/快手需浏览器登录态，请用辅助登录。<br>
+                    <span class="wm-warn">⚠ 凭证风险自行承担：请勿把含真实 Cookie 的文件发给他人或提交公开仓库；凭证泄露、账号风险由使用者自负。</span>
+                  </div>
+                  <div class="cred-row" id="credRowBili">
+                    <span class="cred-name">B站</span>
+                    <span class="cred-state" id="credStateBili">—</span>
+                    <button class="btn ghost" id="credLoginBili" style="padding:3px 10px;font-size:11px">辅助登录</button>
+                    <input class="input" id="credCookieBili" placeholder="粘贴 B站 Cookie（可选）" style="flex:1;min-width:160px;font-size:11px">
+                    <button class="btn ghost" id="credSetBili" style="padding:3px 10px;font-size:11px">填入</button>
+                    <button class="btn danger ghost" id="credClearBili" style="padding:3px 10px;font-size:11px">清除</button>
+                  </div>
+                  <div class="cred-row" id="credRowDouyin">
+                    <span class="cred-name">抖音</span>
+                    <span class="cred-state" id="credStateDouyin">—</span>
+                    <button class="btn ghost" id="credLoginDouyin" style="padding:3px 10px;font-size:11px">辅助登录</button>
+                    <button class="btn danger ghost" id="credClearDouyin" style="padding:3px 10px;font-size:11px">清除</button>
+                  </div>
+                  <div class="cred-row" id="credRowKuaishou">
+                    <span class="cred-name">快手</span>
+                    <span class="cred-state" id="credStateKuaishou">—</span>
+                    <button class="btn ghost" id="credLoginKuaishou" style="padding:3px 10px;font-size:11px">辅助登录</button>
+                    <button class="btn danger ghost" id="credClearKuaishou" style="padding:3px 10px;font-size:11px">清除</button>
+                  </div>
+                  <div class="muted" id="credLoginMsg" style="font-size:11px;margin-top:6px"></div>
+                </div>
+              </div>
+              <div class="creator-busy hidden" id="creatorBusy"><span class="spin"></span><span id="creatorBusyText"></span></div>
+              <div class="hint">先选<b>站点</b>。<b>B站</b>填数字UID；<b>抖音</b>填抖音号或 sec_uid/主页；<b>快手</b>填主页链接或userId。博主批量需先登录（上方「登录凭证」可辅助登录或手动填入）。点「查作者」核对后抓封面墙；<b>点封面图</b>进入该视频自由截帧。</div>
+              <div class="creator-verify hidden" id="creatorVerifyCard">
+                <img id="verifyFace" src="" alt="头像">
+                <div class="cv-info">
+                  <div class="cv-name" id="verifyName"></div>
+                  <div class="cv-sub" id="verifyMeta"></div>
+                  <div class="cv-sign" id="verifySign"></div>
+                </div>
+                <span class="cv-ok" id="verifyOk">✓ 确认是这位博主？点右侧按钮抓封面</span>
+              </div>
+            </div>
+            <div class="panel" id="creatorWallPanel" style="display:none">
+              <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin-bottom:10px">
+                <b>视频封面墙 <span class="muted" id="creatorCount">(0)</span></b>
+                <button class="btn ghost" id="creatorAllBtn">全选</button>
+                <button class="btn ghost" id="creatorNoneBtn">全不选</button>
+                <span class="spacer"></span>
+                <select class="input" id="creatorMode" style="width:130px"><option value="cover">只存封面</option><option value="frames">批量定帧截帧</option></select>
+                <select class="input" id="creatorQuality" style="width:105px"><option value="auto">自动最高</option><option value="720">720P</option><option value="480">480P</option></select>
+                <span id="creatorFrameOpts" class="hidden"><input class="input" id="creatorFrameN" type="number" value="8" min="1" max="30" style="width:60px" title="每个视频截几帧">帧/视频</span>
+                <label class="check" title="⚠ 去水印不稳定，可能破坏构图，请自行鉴别"><input type="checkbox" id="creatorDewatermark"> 智能去水印</label>
+                <label class="check" title="批量截帧完成后自动删除本次下载的视频缓存，已入库图片不受影响"><input type="checkbox" id="creatorCleanup" checked> 完成清缓存</label>
+                <button class="btn ghost" id="creatorPreviewBtn" disabled title="先处理一张看效果，再决定批量方案">试运行1张</button>
+                <button class="btn primary" id="creatorRunBtn" disabled>执行批量抓取</button>
+              </div>
+              <div class="hint"><span class="wm-warn">⚠ 水印声明：智能去水印效果不稳定，可能破坏人物构图/发丝/服饰细节。建议先「试运行1张」对比，自行鉴别后再启用。默认关闭。</span></div>
+              <div class="creator-grid" id="creatorGrid"></div>
+            </div>
+            <div id="creatorResult" class="hint hidden"></div>
+          </div>
+
+          <!-- Tab: 缓存管理 -->
+          <div class="tab-panel hidden" id="tab-cache">
+            <div class="panel">
+              <div class="toolbar" style="margin-bottom:10px">
+                <b>视频缓存 <span class="muted" id="cacheCount">(0)</span></b>
+                <span class="muted" id="cacheSize"></span>
+                <span class="spacer"></span>
+                <button class="btn ghost" id="cacheRefreshBtn">刷新</button>
+                <button class="btn danger ghost" id="cacheClearBtn" disabled>清空缓存</button>
+              </div>
+              <div class="hint">缓存目录：<code>_video_cache/</code>。删除缓存不影响已入库的图片。</div>
+              <div class="cache-list" id="cacheList"><div class="muted">暂无缓存视频</div></div>
+            </div>
+          </div>
+
+          <!-- Tab: 单个视频截帧 -->
+          <div class="tab-panel" id="tab-single">
+          <div class="panel" style="margin-bottom:14px">
+            <div class="toolbar" style="flex-wrap:wrap;gap:8px">
+              <input class="input" id="videoSource" placeholder="视频链接（B站/抖音/快手/小红书/YouTube…）或本地文件路径" style="flex:1;min-width:240px">
+              <select class="input" id="videoQuality" title="下载画质（越高越清晰、越占空间和流量）" style="width:110px">
+                <option value="auto">自动最高</option>
+                <option value="1080">1080P</option>
+                <option value="720">720P</option>
+                <option value="480">480P</option>
+                <option value="360">360P</option>
+              </select>
+              <button class="btn primary" id="videoLoadBtn">加载视频</button>
+              <select class="input" id="videoSaved" title="已缓存的视频"><option value="">已缓存的视频…</option></select>
+              <button class="btn ghost" id="videoDelBtn" title="删除当前缓存的视频">删除缓存</button>
+            </div>
+            <div id="videoLoadProgress" class="hidden" style="margin-top:10px"></div>
+            <div class="hint" id="videoMeta">支持 B站 BV号/链接、抖音/快手/小红书/YouTube 等分享链接、本地视频文件。B站配 cookie 可上 1080P。<b>缓存策略</b>：新视频累积保存到 <code>_video_cache/</code>（每个视频一个 .mp4 + .json），不会自动清理；同一视频重复加载直接复用。点「删除缓存」才删，已入库图片不受影响。</div>
+          </div>
+
+          <div class="video-workbench" id="videoWorkbench" style="display:none">
+            <div class="video-left">
+              <div class="video-player-wrap">
+                <video id="videoPlayer" preload="metadata" playsinline></video>
+              </div>
+              <div class="video-controls">
+                <button class="btn ghost" id="videoPlayBtn">▶ 播放</button>
+                <button class="btn ghost" id="videoBackBtn" title="后退1秒">⏮ 1s</button>
+                <button class="btn ghost" id="videoFwdBtn" title="前进1秒">1s ⏭</button>
+                <span class="video-time" id="videoTime">00:00 / 00:00</span>
+                <button class="btn primary" id="grabCurrentBtn" title="截取当前画面到下方待选区">◉ 截取当前帧</button>
+              </div>
+              <input type="range" id="videoSeek" min="0" max="100" step="0.1" value="0" class="video-seek">
+              <div class="video-mode-box">
+                <div class="form-row inline">
+                  <label class="check"><input type="radio" name="frameMode" value="current" checked> 当前帧（拖动进度条后点截取）</label>
+                </div>
+                <div class="form-row inline">
+                  <label class="check"><input type="radio" name="frameMode" value="interval"> 定帧抓取</label>
+                  <span class="muted">间隔</span><input class="input" id="frameInterval" type="number" value="2" min="0.2" step="0.2" style="width:70px">秒
+                  <button class="btn ghost" id="grabBatchBtn">批量生成</button>
+                </div>
+                <div class="form-row inline">
+                  <label class="check"><input type="radio" name="frameMode" value="count"> 均匀取 N 帧</label>
+                  <input class="input" id="frameCount" type="number" value="10" min="1" max="30" style="width:70px">
+                  <button class="btn ghost" id="grabCountBtn">批量生成</button>
+                </div>
+              </div>
+            </div>
+            <div class="video-right">
+              <div class="toolbar" style="margin-bottom:8px">
+                <b>待选帧 <span class="muted" id="pendingCount">(0)</span></b>
+                <span class="spacer"></span>
+                <button class="btn ghost" id="pendingClearBtn">清空</button>
+                <label class="check" title="⚠ 去水印不稳定，可能破坏构图，请自行鉴别"><input type="checkbox" id="pendingDewatermark"> 智能去水印</label>
+                <button class="btn ghost" id="pendingPreviewBtn" disabled title="先试一张看效果">试运行</button>
+                <button class="btn primary" id="pendingSaveBtn" disabled>选中入库</button>
+              </div>
+              <div class="hint">勾选要保存的帧。可入库后在图片库处理。<span class="wm-warn">⚠ 水印声明：智能去水印效果不稳定，可能破坏人物构图/发丝/服饰细节，请务必先「试运行」对比效果，自行鉴别后再决定是否启用。默认关闭。</span></div>
+              <div class="pending-grid" id="pendingGrid"><div class="muted">暂无待选帧，先在左侧截取。</div></div>
+            </div>
+          </div>
+          </div><!-- /tab-single -->
+        </section>
+
+        <!-- 日志 -->
+        <section class="view hidden" id="view-runs">
+          <div class="panel">
+            <div class="table-wrap">
+              <table class="table">
+                <thead><tr><th>ID</th><th>任务</th><th>状态</th><th>候选</th><th>保存</th><th>开始时间</th><th>完成时间</th><th>备注</th><th></th></tr></thead>
+                <tbody id="runsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- 新建/编辑任务弹窗 -->
+  <div class="modal hidden" id="taskModal">
+    <div class="modal-mask" data-close></div>
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="modalTitle">新建抓取任务</h3>
+        <button class="icon-btn" data-close>✕</button>
+      </div>
+      <form id="taskForm" class="modal-body">
+        <input type="hidden" id="f_id">
+        <div class="form-row">
+          <label>任务名称</label>
+          <input class="input" id="f_name" required placeholder="例如：作者A 作品采集">
+        </div>
+        <div class="form-row">
+          <label>抓取模式</label>
+          <select class="input" id="f_mode">
+            <option value="author">按作者</option>
+            <option value="keyword">按关键词</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label id="f_queryLabel">作者名（多个用逗号或换行分隔）</label>
+          <textarea class="input" id="f_query" rows="2" required placeholder="作者A, 作者B"></textarea>
+        </div>
+        <div class="form-row" id="f_matchRow" style="display:none">
+          <label>多词条匹配模式</label>
+          <select class="input" id="f_matchMode">
+            <option value="any">任一命中（OR）— 搜到任意一个词就要</option>
+            <option value="all">全部命中（AND）— 必须同时含所有词</option>
+            <option value="fuzzy">模糊片段 — 命中词中的任意两字即可</option>
+          </select>
+          <div class="hint" id="f_matchHint"></div>
+        </div>
+        <div class="form-row">
+          <label>限定站点（可选）</label>
+          <input class="input" id="f_site" placeholder="例如 pixiv.net / artstation.com">
+        </div>
+        <div class="form-row">
+          <label>分辨率预设（选档位自动填入下方，也可手动改）</label>
+          <select class="input" id="f_resPreset">
+            <option value="custom">自定义（手动填宽高）</option>
+            <option value="480x640">标清竖屏 480×640</option>
+            <option value="720x1280">高清竖屏 720×1280（手机壁纸）</option>
+            <option value="1080x1440">高清竖屏 1080×1440</option>
+            <option value="1280x720" selected>720P 横屏 1280×720（默认）</option>
+            <option value="1280x800">720P+ 横屏 1280×800</option>
+            <option value="1920x1080">1080P 全高清 1920×1080</option>
+            <option value="1080x1920">1080P 竖屏 1080×1920</option>
+            <option value="2560x1440">2K QHD 2560×1440</option>
+            <option value="3840x2160">4K UHD 3840×2160</option>
+            <option value="0x0">不限分辨率（抓取全部）</option>
+          </select>
+        </div>
+        <div class="form-grid">
+          <div class="form-row"><label>页数</label><input class="input" type="number" id="f_pages" value="2" min="1" max="20"></div>
+          <div class="form-row"><label>每页数量</label><input class="input" type="number" id="f_perPage" value="35" min="1" max="100"></div>
+          <div class="form-row"><label>最小宽度</label><input class="input" type="number" id="f_minW" value="1280" min="0"></div>
+          <div class="form-row"><label>最小高度</label><input class="input" type="number" id="f_minH" value="720" min="0"></div>
+          <div class="form-row"><label>并发数</label><input class="input" type="number" id="f_workers" value="4" min="1" max="16"></div>
+          <div class="form-row"><label>延迟(秒)</label><input class="input" type="number" id="f_delay" value="0.5" min="0" step="0.1"></div>
+        </div>
+        <div class="form-row inline">
+          <label class="check"><input type="checkbox" id="f_authorDir" checked> 按作者分目录保存</label>
+        </div>
+        <div class="form-row inline">
+          <label class="check"><input type="checkbox" id="f_portrait"> 只要人像（自动过滤表情包/短剧封面/素材图）</label>
+        </div>
+        <div class="form-row">
+          <label>图片来源（可多选，越多抓得越多）</label>
+          <div class="engine-checks">
+            <label class="check"><input type="checkbox" class="engine-opt" value="bing" checked> 必应</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="360" checked> 360</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="sogou" checked> 搜狗</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="duitang" checked> 堆糖</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="baidu" checked> 百度</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="toutiao" checked> 头条</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="safebooru"> Safebooru</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="pixabay"> Pixabay（需 key）</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="unsplash"> Unsplash（需 key）</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="danbooru"> Danbooru（需梯子）</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="gelbooru"> Gelbooru（需梯子）</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="wallhaven"> Wallhaven（需梯子）</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="artstation"> ArtStation（需梯子）</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="bilibili"> B站封面（需梯子）</label>
+            <label class="check"><input type="checkbox" class="engine-opt" value="bili_dynamic"> B站动态图集（需梯子，作者栏填 UID）</label>
+          </div>
+          <p class="hint">Pixabay / Unsplash 需在 <code>api_keys.json</code> 填入免费 key；带"需梯子"的源需在 <code>proxy.json</code> 配置代理。未配置都会自动跳过，不影响其他图源。</p>
+        </div>
+        <p class="hint">提示：图片版权归原作者所有，请仅采集公开作品并遵守来源站点条款。</p>
+      </form>
+      <div class="modal-foot">
+        <button class="btn ghost" data-close>取消</button>
+        <button class="btn primary" id="saveTaskBtn">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 图片预览 -->
+  <div class="modal hidden" id="imgModal">
+    <div class="modal-mask" data-close></div>
+    <div class="modal-box preview-box">
+      <div class="modal-head"><h3>图片详情</h3><button class="icon-btn" data-close>✕</button></div>
+      <div class="preview-body" id="previewBody"></div>
+    </div>
+  </div>
+
+  <!-- 黑名单管理 -->
+  <div class="modal hidden" id="blacklistModal">
+    <div class="modal-mask" data-close></div>
+    <div class="modal-box" style="max-width:560px">
+      <div class="modal-head"><h3>黑名单管理</h3><button class="icon-btn" data-close>✕</button></div>
+      <div class="modal-body">
+        <p class="hint">命中这些词的图片会被<b>标记</b>为"疑似"并照常入库，不会丢弃。你可以在图片库按"仅看疑似/排除疑似"筛选管理。内置敏感词（未成年/引流等）始终生效，此处添加的是额外词。</p>
+        <div class="form-row inline">
+          <input class="input" id="blInput" placeholder="输入词，回车添加；多个用逗号分隔" style="flex:1">
+          <button class="btn primary" id="blAddBtn">添加</button>
+        </div>
+        <div id="blList" class="bl-list"></div>
+        <div class="form-row inline" style="margin-top:14px">
+          <button class="btn ghost" id="blRescanBtn" title="按当前黑名单重新标记全部图片">重新扫描全部图片</button>
+          <span class="muted" id="blStat"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 去水印试运行预览 -->
+  <div class="modal hidden" id="dwPreviewModal">
+    <div class="modal-mask" data-close></div>
+    <div class="modal-box" style="max-width:960px">
+      <div class="modal-head"><h3>去水印试运行 · 效果确认</h3><button class="icon-btn" data-close>✕</button></div>
+      <div class="modal-body">
+        <div id="dwPreviewInfo" class="hint"></div>
+        <div class="dw-compare">
+          <div><div class="dw-label">原图（带水印）</div><img id="dwBefore" src="" alt=""></div>
+          <div><div class="dw-label">去水印后</div><img id="dwAfter" src="" alt=""></div>
+        </div>
+        <div id="dwEval" class="dw-eval"></div>
+        <div class="toolbar" style="margin-top:14px;justify-content:flex-end">
+          <button class="btn ghost" id="dwCancelBtn">取消</button>
+          <button class="btn ghost" id="dwKeepBtn">保留水印继续</button>
+          <button class="btn primary" id="dwApplyBtn">用去水印方案继续</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 待选帧放大预览 -->
+  <div class="modal hidden" id="frameZoomModal">
+    <div class="modal-mask" data-close></div>
+    <div class="modal-box" style="max-width:min(1100px,96vw)">
+      <div class="modal-head"><h3>帧预览 <span class="muted" id="fzIndex" style="font-size:12px"></span></h3><button class="icon-btn" data-close>✕</button></div>
+      <div class="modal-body" style="text-align:center">
+        <div id="fzStage" style="position:relative;width:100%;height:66vh;overflow:hidden;border-radius:8px;display:flex;align-items:center;justify-content:center;background:#0001;cursor:grab">
+          <img id="fzImage" src="" alt="帧预览" draggable="false" style="max-width:100%;max-height:100%;object-fit:contain;transform-origin:center center;user-select:none;pointer-events:none">
+        </div>
+        <div class="toolbar" style="margin-top:14px;justify-content:center;flex-wrap:wrap">
+          <button class="btn ghost" id="fzPrevBtn">◀ 上一张</button>
+          <button class="btn ghost" id="fzCheckBtn">✓ 选中此帧</button>
+          <button class="btn ghost" id="fzNextBtn">下一张 ▶</button>
+          <span class="muted" id="fzMeta" style="font-size:12px"></span>
+        </div>
+        <div class="hint" style="margin-top:8px"><b>滚轮</b>缩放（以鼠标位置为中心）、<b>拖动</b>平移、<b>双击</b>复位 100%；用上一张/下一张连续筛选，勾选状态同步回待选区。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 待选图片（抓取后入库前筛选） -->
+  <div class="modal hidden" id="pendingImgModal">
+    <div class="modal-box" style="max-width:1000px;width:92vw">
+      <div class="modal-head"><h3>待选图片 · 勾选后入库</h3><button class="icon-btn" data-close>✕</button></div>
+      <div class="modal-body">
+        <div class="hint">抓取的图片先存在这里，<b>不会自动进图库</b>。勾选想要的再点「选中入库」；不要的可「删除选中」。<span class="muted" id="pendingImgStat"></span></div>
+        <div class="toolbar" style="margin:8px 0">
+          <button class="btn ghost" id="pimgAllBtn">全选</button>
+          <button class="btn ghost" id="pimgNoneBtn">全不选</button>
+          <span class="spacer"></span>
+          <button class="btn danger ghost" id="pimgDelBtn">删除选中</button>
+          <button class="btn danger ghost" id="pimgClearAllBtn" title="清空全部待选（含长期未入库的文件）">清空全部</button>
+          <button class="btn primary" id="pimgCommitBtn">选中入库</button>
+        </div>
+        <div class="pending-grid" id="pendingImgGrid" style="max-height:60vh"><div class="muted">暂无待选图片</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 开屏免责声明 -->
+  <div class="disclaimer-overlay hidden" id="disclaimerOverlay">
+    <div class="disclaimer-box">
+      <div class="dis-head">
+        <div class="dis-icon">⚠️</div>
+        <div>
+          <h2>免责声明与使用条款</h2>
+          <p class="dis-sub">首次启动请阅读，勾选后可永久关闭</p>
+        </div>
+      </div>
+      <div class="dis-body">
+        <section>
+          <h4>一、免费声明</h4>
+          <p>本项目<strong>完全免费</strong>开源。如果你付费下载了本程序，请立即向卖家申请退款——官方渠道从不收费。任何以本项目名义收费的行为均与本作者无关。</p>
+        </section>
+        <section>
+          <h4>二、合法使用</h4>
+          <p>本项目只是一个<strong>工具</strong>，请依法使用。你应当遵守所在国家/地区的法律，尊重他人的<strong>版权、肖像权与隐私权</strong>。禁止用于任何违法、侵权或不当用途。因使用本工具产生的任何责任由使用者自行承担。</p>
+        </section>
+        <section>
+          <h4>三、禁止商用</h4>
+          <p>本项目及基于本项目的<strong>二创、修改版本均禁止商用</strong>。不得将这些内容用于商业获利、转售或任何经营性用途。</p>
+        </section>
+        <section>
+          <h4>四、无担保与责任限制</h4>
+          <p>本软件按「现状」提供，不附带任何明示或默示担保（包括适销性、特定用途适用性、不侵权）。作者不对使用本软件造成的任何直接或间接损失（数据丢失、设备损坏、业务中断、第三方索赔等）承担责任。</p>
+        </section>
+        <section>
+          <h4>五、数据与隐私</h4>
+          <p>本程序在本机运行，图库、配置、登录态均保存在本地，<strong>不会上传你的数据</strong>。请自行保管登录凭证，不要将含真实 Cookie/API Key 的配置文件提交到公开仓库。</p>
+        </section>
+        <section>
+          <h4>补充：登录凭证风险自行承担</h4>
+          <p>辅助登录需你本人在弹出的 Edge 浏览器中扫码/输入密码；手动填入的 Cookie 也由你自行提供。凭证的<strong>真实性、有效性与安全性由使用者自行负责</strong>，因凭证泄露、账号被封、误用或第三方窃取造成的任何后果，<strong>风险由使用者自行承担</strong>，作者不承担责任。</p>
+        </section>
+        <section>
+          <h4>六、第三方与非官方声明</h4>
+          <p>本项目涉及的 B站、抖音、快手等平台名称与标识归各自权利人所有，本项目为独立第三方工具，与上述平台<strong>无任何隶属、授权或背书关系</strong>。平台接口可能变动，作者无跟进保证。</p>
+        </section>
+        <section>
+          <h4>七、AI 辅助开发声明</h4>
+          <p>本项目开发过程中使用了 AI 辅助工具（代码草稿、文档撰写与排查建议）。核心功能经维护者审查与实测后发布，但不保证每一行代码或文案均经逐条人工复核；运行时<strong>不调用任何 AI 服务、不上传你的数据</strong>。详见 AI_DISCLOSURE.md。</p>
+        </section>
+        <section>
+          <h4>八、条款变更</h4>
+          <p>作者保留随时修改本免责声明的权利。继续使用即表示你接受修改后的条款。</p>
+        </section>
+      </div>
+      <div class="dis-foot">
+        <label class="check"><input type="checkbox" id="disNeverShow"> 我已阅读并同意，不再显示此声明</label>
+        <button class="btn primary" id="disAgreeBtn">同意并继续使用</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="captcha-alert hidden" id="captchaAlert">
+    <div class="ca-icon">⚠️</div>
+    <div class="ca-body">
+      <div class="ca-title">需要完成验证码</div>
+      <div class="ca-text" id="captchaText">请在弹出的 Edge 浏览器中完成滑块/短信验证，完成后程序会自动继续。</div>
+      <div class="ca-wait" id="captchaWait"></div>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+  <script src="/static/app.js?v=1.3.9"></script>
+</body>
+</html>
