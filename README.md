@@ -160,14 +160,16 @@ python publish.py            # 创建草稿 Release（不自动公开）
 
 ## 免责声明
 
-首次启动会显示免责声明（免费/退款、合法使用、禁止商用、责任限制、数据隐私、凭证风险、非官方声明、AI 辅助开发）。勾选后可永久关闭。完整条款见 [DISCLAIMER.md](DISCLAIMER.md)，AI 辅助开发说明见 [AI_DISCLOSURE.md](AI_DISCLOSURE.md)。
+首次启动会显示免责声明（免费/退款、合法使用、禁止商用、责任限制、数据隐私、公开 Cookie 的后果、凭证风险、非官方声明、AI 辅助开发、参考项目与侵权处理）。勾选后可永久关闭。完整条款见 [DISCLAIMER.md](DISCLAIMER.md)，AI 辅助开发说明见 [AI_DISCLOSURE.md](AI_DISCLOSURE.md)，参考项目清单见 [REFERENCES.md](REFERENCES.md)。
 
 ## 隐私与安全
 
 - 项目**不含任何个人数据**：没有真实 API key、cookie、浏览器登录态、图库图片
 - 仓库里 `api_keys.json` / `proxy.json` 是空模板；填值后请自行保管
+- ⚠ **Cookie / API Key 等同于账号密码**：切勿公开或提交到仓库、Issue、群聊或截图；一旦泄露，任何人都可能冒用你的账号，甚至导致账号被限制或封禁（详见 [DISCLAIMER.md](DISCLAIMER.md)）
 - 程序只在本机运行（`127.0.0.1`），不上传你的数据
 - 图库、数据库、登录态全部本地存储
+- 本项目参考了多个开源项目的结构与工程实践；如有侵权或不当引用，请通过 Issues 联系，核实后立即修改或删除
 
 ## License
 

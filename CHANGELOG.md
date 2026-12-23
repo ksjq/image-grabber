@@ -8,6 +8,8 @@
 - 隐私终审：发现 app.py 注释与 CHANGELOG 里残留真实 B站 UID → 改为占位；审查脚本自身已删
 - 终审结果：39 个发布源码文件、zip 5 个资产、两个 exe 二进制均无个人信息/凭证（仅 image_scraper.py 文档示例 "SESSDATA=xxx"）
 - 发布前复核修正：DISCLAIMER.md 中 AI 声明链接笔误（AI_DISCLAIMER.md → AI_DISCLOSURE.md）；.gitignore 补齐 build_inst/、_verify_clean/、_updates/、*.zip，避免验证目录被误提交
+- 新增「公开 Cookie / 配置的后果」风险提示（开屏声明、凭证面板、DISCLAIMER、README、Release 说明同步）：Cookie 等同于账号密码，公开后可能被冒用账号、修改数据、导致账号受限/封禁
+- 新增「参考项目与侵权处理」声明（开屏声明第八条、DISCLAIMER 第八条、Release 说明）：参考项目见 REFERENCES.md，如有侵权请通过 Issues 联系删除
 
 ## [模板] - 2026-12-21
 
