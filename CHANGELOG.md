@@ -3,6 +3,9 @@
 ## [1.4.1] - 2026-12-23
 
 ### 修复
+- 独立卸载程序**不再创建桌面快捷方式**：它和主程序用的是同一个 PyInstaller 默认图标，
+  桌面上并排放两个一模一样的图标，用户容易点错（实测已发生）。卸载入口仍在
+  安装目录的 `uninst.exe` 与「设置 → 应用 → 卸载」
 - **打包版「辅助登录拉不起浏览器」**（v1.3.8 起就存在）：PyInstaller 只把 selenium 的
   16/335 个模块打进了 exe（`selenium_manager` / `driver_finder` / `common.service`
   / `edge.webdriver` / `remote.*` / `support.*` 全缺），打包版 `from selenium import webdriver`

@@ -178,7 +178,14 @@ def _make_shortcut(lnk: str, target: str, workdir: str):
 
 
 def create_shortcuts(install_dir, exe_path):
-    """创建桌面 + 开始菜单快捷方式（主程序 + 独立卸载程序）。"""
+    """创建桌面 + 开始菜单快捷方式（只给主程序建）。
+
+    独立卸载程序 uninst.exe **不建桌面快捷方式**：它和主程序用的是同一个
+    PyInstaller 默认图标，桌面上会出现两个长得一模一样、只差一个「卸载」前缀的
+    图标，很容易点错。卸载入口保留在：
+      · 安装目录里的 uninst.exe
+      · 开始菜单 / 设置 → 应用 → 卸载
+    """
     targets = []
     if os.path.isdir(_desktop_dir()):
         targets.append(os.path.join(_desktop_dir(), f"{APP_NAME}.lnk"))
@@ -186,14 +193,6 @@ def create_shortcuts(install_dir, exe_path):
         targets.append(os.path.join(_startmenu_dir(), f"{APP_NAME}.lnk"))
     for lnk in targets:
         _make_shortcut(lnk, exe_path, install_dir)
-
-
-def create_uninstall_shortcut(install_dir, uninst_path):
-    """桌面上的「卸载 XXX」快捷方式（指向安装目录里的 uninst.exe）。"""
-    if not os.path.isdir(_desktop_dir()):
-        return
-    lnk = os.path.join(_desktop_dir(), f"卸载 {APP_NAME}.lnk")
-    _make_shortcut(lnk, uninst_path, install_dir)
 
 
 def remove_shortcuts():
@@ -426,8 +425,6 @@ class InstallerApp:
                         shutil.copy2(src_cfg, os.path.join(target, cfg))
             self.set_progress(88, "创建快捷方式…")
             create_shortcuts(target, exe_dst)
-            if self.src_uninst and os.path.exists(uninst_dst):
-                create_uninstall_shortcut(target, uninst_dst)
             self.set_progress(95, "注册卸载信息…")
             write_uninstall_reg(target, self.new_ver)
             self.set_progress(100, "安装完成")
@@ -438,8 +435,8 @@ class InstallerApp:
                 text=f"✓ 安装完成：{exe_dst}\n双击即弹出独立窗口（无地址栏）", fg="#059669")
             browser_note = ("独立窗口已就绪。" if chromium_available() else
                             "未检测到 Chromium 系浏览器：程序会自动改用系统浏览器打开（主界面功能不受影响）。")
-            uninst_note = (f"\n卸载：可直接双击安装目录里的 {UNINSTALL_EXE}，"
-                           f"或用桌面上的「卸载 {APP_NAME}」快捷方式。"
+            uninst_note = (f"\n卸载：双击安装目录里的 {UNINSTALL_EXE}，"
+                           f"或在「设置 → 应用 → {APP_NAME} → 卸载」里卸载。"
                            if (self.src_uninst and os.path.exists(uninst_dst)) else "")
             messagebox.showinfo("完成",
                 f"安装完成！\n\n{exe_dst}\n\n"
