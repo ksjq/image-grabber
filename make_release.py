@@ -84,11 +84,43 @@ def _add_readme(z):
         z.write(p, "README.md")
 
 
+def _installer_stale_reason() -> str:
+    """检查安装器是否落后于 version.py / installer.py。
+
+    安装器把 version.VERSION 冻结在打包那一刻；如果改了版本号却没重打安装器，
+    用户打开安装器会看到旧版本号（v1.3.8 的包显示「升级到 v1.3.8」这种）。
+    用文件修改时间判断，简单可靠。
+    """
+    inst = os.path.join(HERE, "dist", "安装器.exe")
+    if not os.path.exists(inst):
+        return ""
+    inst_m = os.path.getmtime(inst)
+    for dep in ("version.py", "installer.py"):
+        p = os.path.join(HERE, dep)
+        if os.path.exists(p) and os.path.getmtime(p) > inst_m + 1:
+            return dep
+    return ""
+
+
+INSTALLER_BUILD_CMD = (
+    '"C:/Users/卡手/AppData/Local/Programs/Python/Python314/python.exe" -m PyInstaller '
+    '--onefile --noconsole --name 安装器 --distpath dist --workpath build_inst --specpath . '
+    '--hidden-import version --hidden-import tkinter --hidden-import browser_env '
+    '--hidden-import runtime_paths --exclude-module selenium installer.py'
+)
+
+
 def build_windows(ver):
     exe = os.path.join(HERE, "dist", APP_NAME + ".exe")
     installer = os.path.join(HERE, "dist", "安装器.exe")
     if not os.path.exists(exe):
         print("找不到 dist/图片抓取管理器.exe，请先运行 python build.py")
+        return None
+    stale = _installer_stale_reason()
+    if stale:
+        print(f"✗ 安装器已过期（{stale} 比 dist/安装器.exe 新）：安装器里冻结的还是旧版本号，")
+        print("  打出来的包会让用户看到「升级到 <旧版本>」。请先重打安装器：")
+        print("  " + INSTALLER_BUILD_CMD)
         return None
     name = f"image-grabber-v{ver}-win-x64.zip"
     path = os.path.join(OUT, name)
