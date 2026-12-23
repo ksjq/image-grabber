@@ -21,6 +21,7 @@ from tkinter import filedialog, messagebox
 
 APP_NAME = "图片抓取管理器"
 MAIN_EXE = "图片抓取管理器.exe"
+UNINSTALL_EXE = "uninst.exe"      # 独立卸载程序（装在安装目录里，可直接双击）
 MARKER = "installed.json"
 
 
@@ -111,15 +112,39 @@ def write_marker(install_dir, ver):
         pass
 
 
-def find_source_exe():
-    """安装器同级的主程序 exe。"""
+def find_source_file(name: str) -> str:
+    """安装器同级的文件（主程序 / 独立卸载程序）。"""
     here = os.path.dirname(os.path.abspath(sys.argv[0]))
-    cand = os.path.join(here, MAIN_EXE)
+    cand = os.path.join(here, name)
     if os.path.exists(cand):
         return cand
     # 源码运行：dist/ 目录
-    cand = os.path.join(os.path.dirname(here), "dist", MAIN_EXE)
+    cand = os.path.join(os.path.dirname(here), "dist", name)
     return cand if os.path.exists(cand) else ""
+
+
+def find_source_exe():
+    """安装器同级的主程序 exe。"""
+    return find_source_file(MAIN_EXE)
+
+
+def find_source_uninstaller():
+    """安装器同级的独立卸载程序 uninst.exe。"""
+    return find_source_file(UNINSTALL_EXE)
+
+
+def find_install_dir() -> str:
+    """安装目录：优先全局指针，其次当前 exe 所在目录。
+
+    独立卸载程序（uninst.exe）就装在安装目录里，指针丢失时用它兜底。
+    """
+    d = read_pointer()
+    if d and os.path.isdir(d):
+        return d
+    here = os.path.dirname(os.path.abspath(sys.argv[0]))
+    if os.path.isfile(os.path.join(here, MAIN_EXE)):
+        return here
+    return ""
 
 
 def _powershell(script):
@@ -132,32 +157,50 @@ def _powershell(script):
         pass
 
 
+def _desktop_dir():
+    return os.path.join(os.environ.get("USERPROFILE", ""), "Desktop")
+
+
+def _startmenu_dir():
+    return os.path.join(os.environ.get("APPDATA", ""),
+                        "Microsoft", "Windows", "Start Menu", "Programs")
+
+
+def _make_shortcut(lnk: str, target: str, workdir: str):
+    """建一个 .lnk（PowerShell COM，无需第三方库）。"""
+    ps = (f'$ws=New-Object -ComObject WScript.Shell;'
+          f'$s=$ws.CreateShortcut({_ps_quote(lnk)});'
+          f'$s.TargetPath={_ps_quote(target)};'
+          f'$s.WorkingDirectory={_ps_quote(workdir)};'
+          f'$s.IconLocation={_ps_quote(target + ",0")};'
+          f'$s.Description={_ps_quote(APP_NAME)};$s.Save()')
+    _powershell(ps)
+
+
 def create_shortcuts(install_dir, exe_path):
-    """创建桌面 + 开始菜单快捷方式（PowerShell COM，无需第三方库）。"""
-    desktop = os.path.join(os.environ.get("USERPROFILE", ""), "Desktop")
-    startmenu = os.path.join(os.environ.get("APPDATA", ""),
-                             "Microsoft", "Windows", "Start Menu", "Programs")
+    """创建桌面 + 开始菜单快捷方式（主程序 + 独立卸载程序）。"""
     targets = []
-    if os.path.isdir(desktop):
-        targets.append(os.path.join(desktop, f"{APP_NAME}.lnk"))
-    if os.path.isdir(startmenu):
-        targets.append(os.path.join(startmenu, f"{APP_NAME}.lnk"))
+    if os.path.isdir(_desktop_dir()):
+        targets.append(os.path.join(_desktop_dir(), f"{APP_NAME}.lnk"))
+    if os.path.isdir(_startmenu_dir()):
+        targets.append(os.path.join(_startmenu_dir(), f"{APP_NAME}.lnk"))
     for lnk in targets:
-        ps = (f'$ws=New-Object -ComObject WScript.Shell;'
-              f'$s=$ws.CreateShortcut("{lnk}");'
-              f'$s.TargetPath="{exe_path}";'
-              f'$s.WorkingDirectory="{install_dir}";'
-              f'$s.IconLocation="{exe_path},0";'
-              f'$s.Description="{APP_NAME}";$s.Save()')
-        _powershell(ps)
+        _make_shortcut(lnk, exe_path, install_dir)
+
+
+def create_uninstall_shortcut(install_dir, uninst_path):
+    """桌面上的「卸载 XXX」快捷方式（指向安装目录里的 uninst.exe）。"""
+    if not os.path.isdir(_desktop_dir()):
+        return
+    lnk = os.path.join(_desktop_dir(), f"卸载 {APP_NAME}.lnk")
+    _make_shortcut(lnk, uninst_path, install_dir)
 
 
 def remove_shortcuts():
-    desktop = os.path.join(os.environ.get("USERPROFILE", ""), "Desktop")
-    startmenu = os.path.join(os.environ.get("APPDATA", ""),
-                             "Microsoft", "Windows", "Start Menu", "Programs")
-    for lnk in (os.path.join(desktop, f"{APP_NAME}.lnk"),
-                os.path.join(startmenu, f"{APP_NAME}.lnk")):
+    for lnk in (os.path.join(_desktop_dir(), f"{APP_NAME}.lnk"),
+                os.path.join(_startmenu_dir(), f"{APP_NAME}.lnk"),
+                os.path.join(_desktop_dir(), f"卸载 {APP_NAME}.lnk"),
+                os.path.join(_startmenu_dir(), f"卸载 {APP_NAME}.lnk")):
         try:
             if os.path.exists(lnk):
                 os.remove(lnk)
@@ -165,16 +208,27 @@ def remove_shortcuts():
             pass
 
 
+def _ps_quote(s: str) -> str:
+    """PowerShell 单引号字符串字面量（内部单引号写成两个，反斜杠无需转义）。"""
+    return "'" + str(s).replace("'", "''") + "'"
+
+
 def write_uninstall_reg(install_dir, ver):
-    """写 HKCU 卸载项，让「设置 → 应用」能识别。"""
-    exe = os.path.join(install_dir, MAIN_EXE)
+    """写 HKCU 卸载项，让「设置 → 应用」能识别。
+
+    UninstallString 指向安装目录里的独立卸载程序 uninst.exe
+    （以前这里写的是主程序 + --uninstall，但主程序不认识这个参数，
+      而且引号转义写错导致该值为空，「设置 → 应用 → 卸载」点了没反应）。
+    """
+    uninst = os.path.join(install_dir, UNINSTALL_EXE)
     ps = (
         f'New-Item -Path "HKCU:\\{UNINSTALL_KEY}" -Force | Out-Null;'
-        f'Set-ItemProperty -Path "HKCU:\\{UNINSTALL_KEY}" -Name "DisplayName" -Value "{APP_NAME}";'
-        f'Set-ItemProperty -Path "HKCU:\\{UNINSTALL_KEY}" -Name "DisplayVersion" -Value "{ver}";'
-        f'Set-ItemProperty -Path "HKCU:\\{UNINSTALL_KEY}" -Name "Publisher" -Value "Open Source";'
-        f'Set-ItemProperty -Path "HKCU:\\{UNINSTALL_KEY}" -Name "InstallLocation" -Value "{install_dir}";'
-        f'Set-ItemProperty -Path "HKCU:\\{UNINSTALL_KEY}" -Name "UninstallString" -Value "\\"{exe}\\" --uninstall";'
+        f'Set-ItemProperty -Path "HKCU:\\{UNINSTALL_KEY}" -Name "DisplayName" -Value {_ps_quote(APP_NAME)};'
+        f'Set-ItemProperty -Path "HKCU:\\{UNINSTALL_KEY}" -Name "DisplayVersion" -Value {_ps_quote(ver)};'
+        f'Set-ItemProperty -Path "HKCU:\\{UNINSTALL_KEY}" -Name "Publisher" -Value {_ps_quote(APP_NAME)};'
+        f'Set-ItemProperty -Path "HKCU:\\{UNINSTALL_KEY}" -Name "InstallLocation" -Value {_ps_quote(install_dir)};'
+        f'Set-ItemProperty -Path "HKCU:\\{UNINSTALL_KEY}" -Name "UninstallString" '
+        f'-Value {_ps_quote(chr(34) + uninst + chr(34) + " --uninstall")};'
         f'Set-ItemProperty -Path "HKCU:\\{UNINSTALL_KEY}" -Name "NoModify" -Value 1;'
         f'Set-ItemProperty -Path "HKCU:\\{UNINSTALL_KEY}" -Name "NoRepair" -Value 1'
     )
@@ -185,15 +239,38 @@ def remove_uninstall_reg():
     _powershell(f'Remove-Item -Path "HKCU:\\{UNINSTALL_KEY}" -Recurse -Force')
 
 
+def _schedule_self_delete(install_dir: str, remove_dir: bool = False):
+    """卸载程序正在运行，Windows 不允许删自己 → 交给临时 bat 在退出后删。
+
+    remove_dir=True 时连安装目录一起清掉（先删 exe 再 rmdir）。
+    """
+    try:
+        import tempfile
+        bat = os.path.join(tempfile.gettempdir(), "_ig_uninst_cleanup.bat")
+        uninst = os.path.join(install_dir, UNINSTALL_EXE)
+        lines = ["@echo off", "ping -n 3 127.0.0.1 >nul",
+                 f'del /f /q "{uninst}" >NUL']
+        if remove_dir:
+            lines.append(f'rmdir /s /q "{install_dir}" >NUL')
+        with open(bat, "w", encoding="gbk", errors="ignore") as fh:
+            fh.write("\r\n".join(lines) + "\r\n")
+        subprocess.Popen(["cmd", "/c", "start", "", "/min", bat],
+                         creationflags=0x08000000)
+    except Exception:
+        pass
+
+
 class InstallerApp:
-    def __init__(self, root):
+    def __init__(self, root, mode: str = "install"):
         self.root = root
-        root.title(f"{APP_NAME} 安装程序")
+        self.mode = mode
+        root.title(f"{APP_NAME} 安装程序" if mode == "install" else f"{APP_NAME} 卸载程序")
         root.geometry("560x360")
         root.resizable(False, False)
 
         self.src_exe = find_source_exe()
-        self.installed_dir = read_pointer()
+        self.src_uninst = find_source_uninstaller()
+        self.installed_dir = read_pointer() or find_install_dir()
         self.installed_ver = ""
         if self.installed_dir:
             mk = read_marker(self.installed_dir)
@@ -264,6 +341,20 @@ class InstallerApp:
         self.progress_frame.pack_forget()
 
     def _refresh(self):
+        if self.mode == "uninstall":
+            # 独立卸载程序：只留「卸载 / 取消」
+            self.btn_main.pack_forget()
+            if self.installed_dir:
+                self.lbl_status.config(text=f"检测到已安装版本 v{self.installed_ver}")
+                self.lbl_info.config(text=f"安装位置：{self.installed_dir}\n"
+                                         "点「卸载」开始，可选择是否保留数据。")
+                self.lbl_data.config(text="数据（图库/配置/登录态）默认保留；"
+                                          "选「否」会连同数据一起删除。")
+            else:
+                self.lbl_status.config(text="未检测到已安装的程序")
+                self.lbl_info.config(text="没有找到已安装的图片抓取管理器。")
+                self.btn_uninstall.config(state="disabled")
+            return
         if self.installed_dir:
             self.lbl_status.config(text=f"检测到已安装版本 v{self.installed_ver}")
             self.lbl_info.config(
@@ -320,11 +411,9 @@ class InstallerApp:
 
         try:
             self.set_progress(5, "准备安装目录…")
-            os.makedirs(target, exist_ok=True)
-            exe_dst = os.path.join(target, MAIN_EXE)
-            # 复制主程序（最耗时，97MB）
+            # 复制主程序（最耗时，97MB）+ 独立卸载程序
             self.set_progress(15, "正在复制主程序（约 97MB），请稍候…")
-            shutil.copy2(self.src_exe, exe_dst)
+            exe_dst, uninst_dst = copy_program_files(self.src_exe, self.src_uninst, target)
             self.set_progress(70, "写入版本信息…")
             write_marker(target, self.new_ver)
             write_pointer(target)
@@ -337,6 +426,8 @@ class InstallerApp:
                         shutil.copy2(src_cfg, os.path.join(target, cfg))
             self.set_progress(88, "创建快捷方式…")
             create_shortcuts(target, exe_dst)
+            if self.src_uninst and os.path.exists(uninst_dst):
+                create_uninstall_shortcut(target, uninst_dst)
             self.set_progress(95, "注册卸载信息…")
             write_uninstall_reg(target, self.new_ver)
             self.set_progress(100, "安装完成")
@@ -347,16 +438,20 @@ class InstallerApp:
                 text=f"✓ 安装完成：{exe_dst}\n双击即弹出独立窗口（无地址栏）", fg="#059669")
             browser_note = ("独立窗口已就绪。" if chromium_available() else
                             "未检测到 Chromium 系浏览器：程序会自动改用系统浏览器打开（主界面功能不受影响）。")
+            uninst_note = (f"\n卸载：可直接双击安装目录里的 {UNINSTALL_EXE}，"
+                           f"或用桌面上的「卸载 {APP_NAME}」快捷方式。"
+                           if (self.src_uninst and os.path.exists(uninst_dst)) else "")
             messagebox.showinfo("完成",
                 f"安装完成！\n\n{exe_dst}\n\n"
                 f"双击桌面快捷方式即弹出独立应用窗口。\n{browser_note}\n\n"
-                "提示：抖音/快手/B站博主批量需要 Chromium 系浏览器（Edge/Chrome/Chromium/Brave 任一）。")
+                "提示：抖音/快手/B站博主批量需要 Chromium 系浏览器（Edge/Chrome/Chromium/Brave 任一）。"
+                + uninst_note)
         except Exception as e:
             self.hide_progress()
             messagebox.showerror("安装失败", str(e))
 
     def on_uninstall(self):
-        target = self.installed_dir or read_pointer()
+        target = self.installed_dir or read_pointer() or find_install_dir()
         if not target or not os.path.isdir(target):
             messagebox.showinfo("提示", "未检测到已安装的程序")
             return
@@ -386,6 +481,8 @@ class InstallerApp:
                         os.remove(p)
             else:
                 shutil.rmtree(target, ignore_errors=True)
+            # 卸载程序自己正在运行，删不掉 → 交给临时 bat 在进程退出后删
+            _schedule_self_delete(target, remove_dir=not keep)
             self.set_progress(90, "清理安装记录…")
             # 清指针
             try:
@@ -406,33 +503,47 @@ class InstallerApp:
             messagebox.showerror("卸载失败", str(e))
 
 
+def copy_program_files(src_exe: str, src_uninst: str, target: str):
+    """把主程序 + 独立卸载程序复制到安装目录。
+
+    返回 (exe_dst, uninst_dst)；独立卸载程序找不到时 uninst_dst 为空串。
+    """
+    os.makedirs(target, exist_ok=True)
+    exe_dst = os.path.join(target, MAIN_EXE)
+    shutil.copy2(src_exe, exe_dst)
+    uninst_dst = ""
+    if src_uninst and os.path.exists(src_uninst):
+        uninst_dst = os.path.join(target, UNINSTALL_EXE)
+        shutil.copy2(src_uninst, uninst_dst)
+    return exe_dst, uninst_dst
+
+
+def run_uninstall() -> int:
+    """独立卸载流程。
+
+    两处共用：
+      - 安装目录里的 uninst.exe（双击即用）
+      - 安装器.exe --uninstall（注册表「设置 → 应用 → 卸载」入口）
+    """
+    root = tk.Tk()
+    app = InstallerApp(root, mode="uninstall")
+    root.deiconify()
+    root.update_idletasks()
+    app.on_uninstall()
+    root.mainloop()
+    return 0
+
+
 def main():
     # 支持命令行 --uninstall（用于「设置→应用」卸载入口）
     if "--uninstall" in sys.argv:
-        root = tk.Tk()
-        root.withdraw()
-        target = read_pointer()
-        if target and os.path.isdir(target):
-            if messagebox.askyesno("卸载", f"确认卸载 {APP_NAME}？\n安装位置：{target}\n（数据将保留）"):
-                _powershell(f'Get-Process -Name "{os.path.splitext(MAIN_EXE)[0]}" -ErrorAction SilentlyContinue | Stop-Process -Force')
-                remove_shortcuts(); remove_uninstall_reg()
-                for f in (MAIN_EXE, MARKER):
-                    p = os.path.join(target, f)
-                    if os.path.exists(p):
-                        try: os.remove(p)
-                        except Exception: pass
-                try:
-                    if os.path.exists(POINTER_FILE): os.remove(POINTER_FILE)
-                except Exception: pass
-                messagebox.showinfo("完成", "已卸载（数据保留）")
-        else:
-            messagebox.showinfo("提示", "未检测到已安装的程序")
-        return
+        return run_uninstall()
 
     root = tk.Tk()
     InstallerApp(root)
     root.mainloop()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main() or 0)
