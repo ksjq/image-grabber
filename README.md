@@ -234,7 +234,7 @@ python publish.py            # 创建草稿 Release（不自动公开）
 
 ## 免责声明
 
-首次启动会显示免责声明（免费/退款、合法使用、禁止商用、责任限制、数据隐私、公开 Cookie 的后果、凭证风险、非官方声明、AI 辅助开发、参考项目与侵权处理）。勾选后可永久关闭。完整条款见 [DISCLAIMER.md](DISCLAIMER.md)，AI 辅助开发说明见 [AI_DISCLOSURE.md](AI_DISCLOSURE.md)，参考项目清单见 [REFERENCES.md](REFERENCES.md)。
+首次启动会显示免责声明（免费/退款、合法使用、开源许可 GPL-3.0、责任限制、数据隐私、公开 Cookie 的后果、凭证风险、非官方声明、AI 辅助开发、参考项目与侵权处理）。勾选后可永久关闭。完整条款见 [DISCLAIMER.md](DISCLAIMER.md)，AI 辅助开发说明见 [AI_DISCLOSURE.md](AI_DISCLOSURE.md)，参考项目清单见 [REFERENCES.md](REFERENCES.md)。
 
 ## 隐私与安全
 
@@ -247,9 +247,9 @@ python publish.py            # 创建草稿 Release（不自动公开）
 
 ## License
 
-本项目**保留所有权利（All rights reserved）**，不附带 MIT 等开源许可。
+本项目以 **GNU General Public License v3.0（GPL-3.0）** 发布，完整条款见 [LICENSE](LICENSE)。
 
-- 官方完全免费发布；任何以本项目名义收费的行为均与作者无关
-- 未经作者许可，**禁止商用、转售或用于任何经营性用途**（包括基于本项目的二创与修改版本）
-- 个人非商业使用、学习与测试可自由使用本软件
-- 完整条款见 [DISCLAIMER.md](DISCLAIMER.md)；参考项目清单见 [REFERENCES.md](REFERENCES.md)
+- 你可以自由使用、修改、分发本项目（**包括商业用途**），但基于本项目的**衍生作品必须同样以 GPL-3.0 开源**，保留版权声明并在分发时提供对应源代码
+- 本项目包含改编自 [MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader)（GPL-3.0）的提取器代码（`platform_extractors.py`），版权归原作者所有
+- 官方渠道完全免费发布；任何以本项目名义收费的行为均与作者无关，如果你付费购买请向卖家申请退款
+- 参考项目清单见 [REFERENCES.md](REFERENCES.md)

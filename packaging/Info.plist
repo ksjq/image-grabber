@@ -27,6 +27,6 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>保留所有权利，禁止商用</string>
+	<string>GNU GPL v3.0 License</string>
 </dict>
 </plist>

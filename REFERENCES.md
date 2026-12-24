@@ -28,7 +28,8 @@
 |---|---|---|
 | [yuzi-ska/OCR-Finder](https://github.com/yuzi-ska/OCR-Finder/blob/main/SPEC.md) | `SPEC.md` | 多关键词匹配模式（and/or/not、逗号/分号分隔、默认 or）启发了本项目的「任一命中 / 全部命中 / 模糊片段」三模式 |
 | [1327976509/multi-platform-downloader](https://github.com/1327976509/multi-platform-downloader) | `engines/bilibili/b23_dl.py` | B站匿名会话初始化顺序（首页 → `x/frontend/finger/spi` 取 buvid3/buvid4 → 空间页）用于避开 412/-352 风控；动态图文抓取思路（`x/polymer/web-dynamic/v1/feed/space` 列表 → `MAJOR_TYPE_DRAW` 取 `draw.items[].src`、`MAJOR_TYPE_OPUS` 取 `opus.pics[].url`）。该仓库原名 `bilibili-downloader`，2026-12-17 改名为现名 |
+| [MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader) | `app/extractors.py` → 本项目的 `platform_extractors.py` | **直接改编代码**：抖音/快手/小红书/微信视频号的 yt-dlp 提取器（补 yt-dlp 内置不支持的平台）。原项目许可为 **GPL-3.0**，本项目因此整体采用 GPL-3.0（见 [LICENSE](LICENSE)） |
 
 ---
 
-> 说明：以上仅作结构与实践参考，发布模板与免责声明均为本项目独立撰写。
+> 说明：除上面明确注明「直接改编代码」的项目外，其余条目仅作结构、思路与实践参考；因包含改编自 GPL-3.0 项目的代码，本项目整体以 GPL-3.0 许可发布。

@@ -122,7 +122,7 @@ def check(ver, repo):
 
     # CHANGELOG / 免责声明
     for f in ("README.md", "CHANGELOG.md", "DISCLAIMER.md", "AI_DISCLOSURE.md",
-              "RELEASE_NOTES_TEMPLATE.md", "REFERENCES.md"):
+              "LICENSE", "RELEASE_NOTES_TEMPLATE.md", "REFERENCES.md"):
         print(("✓ " if os.path.exists(os.path.join(HERE, f)) else "✗ 缺少 ") + f)
         if not os.path.exists(os.path.join(HERE, f)):
             ok = False

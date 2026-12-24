@@ -2,6 +2,10 @@
 
 ## [1.4.4] - 2026-12-24
 
+### 许可变更
+- 项目改为 **GNU GPL v3.0（GPL-3.0）** 开源许可，新增 `LICENSE` 全文：`platform_extractors.py` 改编自 GPL-3.0 项目 MoyerZhang-Claude/link-downloader，按 GPL 要求整体以 GPL-3.0 发布
+- 同步更新 README / DISCLAIMER 第三条 / 开屏声明第三条 / Release 说明 / Info.plist / REFERENCES；不再写「保留所有权利、禁止商用」，保留「官方完全免费、付费购买请退款」说明
+
 ### 修复
 - **单个视频截帧解析 YouTube 等海外链接失败（配了代理也没用）**：`link_parser.parse_link()`
   调 yt-dlp 时没传 `proxy`，解析阶段直连被墙（`ConnectionResetError 10054`）。

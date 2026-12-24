@@ -14,7 +14,7 @@
 | 0.2 | `node --check static/app.js` | 无报错 | ✅ 已验证 |
 | 0.3 | `api_keys.json` / `proxy.json` 是空模板 | 所有非 `_` 开头字段为空 | ✅ 已验证 |
 | 0.4 | 仓库无 `manager.db` / `gallery` / `*.exe` / `*.zip` / `browser.json` | `git status` 干净 | ✅ 已验证 |
-| 0.5 | 许可与免责声明条款未被改动 | 「保留所有权利 / 禁止商用」等原文仍在 | ✅ 已验证 |
+| 0.5 | 许可与免责声明条款未被改动 | LICENSE 为 GPL-3.0 全文；README / DISCLAIMER / 开屏声明均标明 GPL-3.0 | ✅ 已验证 |
 | 0.6 | 运行时不联网（除 GitHub API 更新检查与图源请求） | 无统计 / 无 AI 调用 | ✅ 已验证（代码审查） |
 
 ---

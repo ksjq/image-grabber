@@ -1,6 +1,16 @@
+# -*- coding: utf-8 -*-
+# ---------------------------------------------------------------------------
+# 许可与来源声明（GNU GPL v3.0）
+# 本文件的平台提取器改编自 MoyerZhang-Claude/link-downloader 的 app/extractors.py
+#   原项目：https://github.com/MoyerZhang-Claude/link-downloader （GPL-3.0）
+# 本项目对其做了修改（2026-12）：拆为独立模块、适配 yt-dlp 2026.12、补充错误处理。
+# 原项目版权归其原作者所有；本文件及本项目整体以 GNU GPL v3.0 发布，见根目录 LICENSE。
+# ---------------------------------------------------------------------------
 """yt-dlp 内置提取器不支持（或需要 cookies）的平台：抖音、快手、微信视频号。
 
 作为普通的 yt-dlp InfoExtractor 实现，下载、进度、重试等流程与其它站点完全一致。
+
+来源：改编自 MoyerZhang-Claude/link-downloader（GPL-3.0）的 app/extractors.py。
 """
 import itertools
 import json
