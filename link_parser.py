@@ -29,8 +29,23 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
+# 国内平台域名：这些站直连即可（走代理反而更慢/可能被 CDN 拒绝）
+_CN_HOSTS = ("bilibili.com", "b23.tv", "douyin.com", "iesdouyin.com",
+             "kuaishou.com", "kuaishouapp.com", "xiaohongshu.com", "xhslink.com",
+             "weixin.qq.com", "channels.weixin", "ixigua.com", "toutiao.com",
+             "bytedance.com", "snssdk.com")
+
+
+def _is_cn_url(url: str) -> bool:
+    u = (url or "").lower()
+    return any(d in u for d in _CN_HOSTS)
+
+
 def parse_link(url: str) -> dict:
-    """用 platform_extractors 的提取器解析链接，返回 yt-dlp info dict。"""
+    """用 platform_extractors 的提取器解析链接，返回 yt-dlp info dict。
+
+    海外平台（YouTube 等）解析阶段自动走用户配置的代理（proxy.json / IMG_PROXY）。
+    """
     import yt_dlp
     import platform_extractors as px
 
@@ -43,6 +58,19 @@ def parse_link(url: str) -> dict:
         "socket_timeout": 12, "retries": 1, "extractor_retries": 1,
         "fragment_retries": 1,  # 错误链接快速失败，不空耗算力
     }
+    # 海外平台解析阶段也要走代理，否则 YouTube 等会直接 ConnectionReset（墙）：
+    # 之前只在下载阶段挂了代理，yt-dlp 解析时没传 proxy，配了 proxy.json 也没用。
+    is_cn = _is_cn_url(url)
+    proxy = ""
+    if not is_cn:
+        try:
+            import image_scraper as _sc
+            proxies = _sc.get_proxy_config()
+            proxy = proxies.get("https") or proxies.get("http") or ""
+        except Exception:
+            proxy = ""
+    if proxy:
+        opts["proxy"] = proxy
     # 这些平台需项目自带的提取器（yt-dlp 内置要么不支持、要么要登录 cookie），
     # 直接用项目提取器，避免 yt-dlp 内置先报一通 ERROR 日志
     project_domains = ("douyin.com", "iesdouyin.com", "kuaishou.com",
@@ -65,7 +93,11 @@ def parse_link(url: str) -> dict:
                 return ie.extract(url)
             except Exception as exc:
                 last = exc
-        raise RuntimeError(f"没有提取器能解析该链接: {last if last else '格式不支持'}")
+        msg = f"没有提取器能解析该链接: {last if last else '格式不支持'}"
+        if not is_cn and not proxy:
+            msg += ("\n提示：YouTube 等海外平台需要代理才能访问。请在本机 proxy.json 里填写 "
+                    "{\"proxy\": \"http://127.0.0.1:端口\"}，或设置环境变量 IMG_PROXY（见 README「海外图源代理」）。")
+        raise RuntimeError(msg)
 
 
 def collect_image_urls(info: dict) -> list:
