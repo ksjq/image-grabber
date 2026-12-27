@@ -709,6 +709,10 @@ async function verifyCreator() {
     $('#verifySign').textContent = info.need_login || info.hint
       ? `⚠ ${info.hint || '请先登录该平台'}`
       : (info.sign || '');
+    // 自动检测到的作品总数 + 抓取数量输入框（留空 = 全部）
+    const total = Number(info.video_count) || 0;
+    $('#creatorTotal').textContent = total > 0 ? `作品约 ${total} 个` : '';
+    $('#creatorMax').placeholder = total > 0 ? `全部(${total})` : '全部';
     $('#creatorVerifyCard').classList.remove('hidden');
     $('#creatorLoadBtn').classList.remove('hidden');
     $('#creatorStat').textContent = '';
@@ -723,20 +727,32 @@ async function verifyCreator() {
 async function loadCreatorVideos() {
   if (!creatorState.info) return toast('请先点「查作者」核对身份');
   const uid = creatorState.info.uid;
+  const plat = $('#creatorPlatform').value;
+  const maxRaw = ($('#creatorMax').value || '').trim();
+  const maxVal = maxRaw ? Math.max(1, parseInt(maxRaw, 10) || 0) : 0;
   $('#creatorLoadBtn').disabled = true;
-  setCreatorBusy('正在抓取封面墙…（不下载视频，抖音/快手会打开浏览器）');
+  setCreatorBusy('正在启动抓取…（不下载视频，抖音/快手会打开浏览器）');
   try {
-    const plat = $('#creatorPlatform').value;
-    const d = await api('/api/creator/videos', jsonOpts('POST',
-      {uid, platform: plat}));
+    const started = await api('/api/creator/videos', jsonOpts('POST',
+      {uid, platform: plat, max: maxVal}));
+    if (!started.job_id) throw new Error(started.error || '启动抓取失败');
+    // 后台分批抓取，轮询进度（每批暂停时也会显示在忙碌提示里）
+    const d = await pollJob(started.job_id, (p) => {
+      if (p.status === 'running') {
+        setCreatorBusy(`${p.phase || '抓取中'} · ${p.detail || ''}`);
+      }
+    });
     creatorState.videos = d.videos || [];
     creatorState.selected.clear();
     const platName = {bilibili:'B站', douyin:'抖音', kuaishou:'快手'}[d.platform] || 'B站';
-    $('#creatorStat').textContent = `${platName} · ${d.uid} · ${d.count} 个视频`;
+    $('#creatorStat').textContent = `${platName} · ${d.uid} · ${d.count} 个视频` +
+      (maxVal ? `（本次上限 ${maxVal}）` : '（全部）');
     $('#creatorWallPanel').style.display = 'block';
     renderCreatorWall();
     toast(`抓到 ${d.count} 个视频封面，点封面可进入自由截帧`);
-  } catch (e) {}
+  } catch (e) {
+    toast('抓取失败：' + (e.message || e));
+  }
   setCreatorBusy('');
   $('#creatorLoadBtn').disabled = false;
 }

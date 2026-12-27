@@ -146,6 +146,10 @@
                 <input class="input" id="creatorUid" placeholder="博主 UID/主页链接：B站 UID · 抖音 sec_uid/主页 · 快手 userId/主页" style="flex:1;min-width:220px">
                 <button class="btn ghost" id="creatorVerifyBtn">① 查作者</button>
                 <button class="btn primary hidden" id="creatorLoadBtn">② 确认并抓封面</button>
+                <span class="muted" id="creatorTotal"></span>
+                <label class="muted" style="font-size:12px" title="留空 = 抓取全部；抓取会按每批约 20 个自动暂停后继续，降低风控">抓取数量
+                  <input class="input" id="creatorMax" type="number" min="1" step="1" placeholder="全部" style="width:76px">
+                </label>
                 <span class="muted" id="creatorStat"></span>
               </div>
               <div class="cred-panel">
@@ -194,7 +198,7 @@
                 </div>
               </div>
               <div class="creator-busy hidden" id="creatorBusy"><span class="spin"></span><span id="creatorBusyText"></span></div>
-              <div class="hint">先选<b>站点</b>。<b>B站</b>填数字UID；<b>抖音</b>填抖音号或 sec_uid/主页；<b>快手</b>填主页链接或userId。博主批量需先登录（上方「登录凭证」可辅助登录或手动填入）。点「查作者」核对后抓封面墙；<b>点封面图</b>进入该视频自由截帧。</div>
+              <div class="hint">先选<b>站点</b>。<b>B站</b>填数字UID；<b>抖音</b>填抖音号或 sec_uid/主页；<b>快手</b>填主页链接或userId。博主批量需先登录（上方「登录凭证」可辅助登录或手动填入）。点「查作者」核对后，<b>「抓取数量」留空=全部</b>（视频多的博主会按每批约 20 个自动暂停后再继续抓），也可填具体数字只抓前 N 个。抓完点封面图进入该视频自由截帧。</div>
               <div class="creator-verify hidden" id="creatorVerifyCard">
                 <img id="verifyFace" src="" alt="头像">
                 <div class="cv-info">
@@ -579,6 +583,6 @@
     </div>
   </div>
   <div class="toast" id="toast"></div>
-  <script src="/static/app.js?v=1.3.9"></script>
+  <script src="/static/app.js?v=1.3.10"></script>
 </body>
 </html>

@@ -66,7 +66,9 @@ def fetch_profile(user_input: str, timeout: int = 50) -> dict:
                         face = "https:" + face
                     return {"name": name, "face": face,
                             "kuaishou_id": str(u.get("id") or u.get("userId") or ""),
-                            "fans": 0, "sign": ""}
+                            "fans": 0, "sign": "",
+                            "video_count": int(u.get("photoCount") or u.get("photo_count")
+                                               or u.get("awemeCount") or u.get("videoCount") or 0)}
                 # 旧版结构兜底
                 for photo in extract_items(data):
                     u = photo.get("user") or photo.get("author") or {}
@@ -79,9 +81,12 @@ def fetch_profile(user_input: str, timeout: int = 50) -> dict:
                         cover = "https:" + cover
                     return {"name": u.get("userName") or u.get("nickName") or "",
                             "face": cover, "kuaishou_id": str(u.get("userId") or ""),
-                            "fans": u.get("fanCount") or 0, "sign": ""}
+                            "fans": u.get("fanCount") or 0, "sign": "",
+                            "video_count": int(u.get("photoCount") or u.get("photo_count")
+                                               or u.get("awemeCount") or u.get("videoCount") or 0)}
             time.sleep(1.5)
-        return {"name": "", "face": "", "kuaishou_id": user_input, "fans": 0, "sign": ""}
+        return {"name": "", "face": "", "kuaishou_id": user_input, "fans": 0,
+                "sign": "", "video_count": 0}
     finally:
         if driver:
             try:
@@ -166,11 +171,32 @@ def extract_items(data: dict) -> list:
     return candidates
 
 
-def fetch_user_videos(user_url: str, max_items: int = 60,
-                      timeout: int = 90) -> list:
+def fetch_user_videos(user_url: str, max_items: int = 0,
+                      timeout: int = 0, batch_size: int = 20,
+                      batch_pause: float = 4.0, progress=None) -> list:
+    """滚动采集博主作品。
+
+    max_items: 0/空 = 抓取全部（上限 2000）
+    batch_size/batch_pause: 每抓满 batch_size 个暂停 batch_pause 秒，分批自动抓取降低风控
+    progress: 可选回调 progress(done, phase, detail)
+    """
     if not profile_ok():
         raise RuntimeError("未登录快手。请先运行: python creator_login.py kuaishou")
     url = normalize_user_url(user_url)
+    target = int(max_items or 0)
+    if target <= 0:
+        target = 2000
+    if not timeout:
+        timeout = 600 if max_items in (0, None) else max(90, int(target * 1.2 + 60))
+    batch_size = max(1, int(batch_size or 20))
+    batch_pause = max(0.0, float(batch_pause or 0.0))
+
+    def _prog(done, phase="抓取中", detail=""):
+        if progress:
+            try:
+                progress(done, phase, detail)
+            except Exception:
+                pass
 
     try:
         browser_env.require_browser("快手博主采集")
@@ -190,8 +216,9 @@ def fetch_user_videos(user_url: str, max_items: int = 60,
         driver.get(url)
         deadline = time.time() + timeout
         last_count, stall = 0, 0
+        next_batch = batch_size
 
-        while time.time() < deadline and len(collected) < max_items:
+        while time.time() < deadline and len(collected) < target:
             if cap.detect_captcha(driver):
                 deadline += 20
             for item in cap.drain_captured(driver):
@@ -199,6 +226,7 @@ def fetch_user_videos(user_url: str, max_items: int = 60,
                     p = parse_photo(photo)
                     if p:
                         collected[p["photo_id"]] = p
+            _prog(len(collected), "抓取中", f"已抓到 {len(collected)} 个作品…")
 
             driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
             time.sleep(1.8)
@@ -206,6 +234,13 @@ def fetch_user_videos(user_url: str, max_items: int = 60,
                 stall += 1
             else:
                 stall, last_count = 0, len(collected)
+            if (batch_size and len(collected) >= next_batch
+                    and len(collected) < target):
+                _prog(len(collected), "批次休息",
+                      f"已抓 {len(collected)} 个，暂停 {batch_pause:g} 秒后继续下一批…")
+                time.sleep(batch_pause)
+                next_batch = len(collected) + batch_size
+                stall = 0
             if stall >= 6:
                 break
     finally:
@@ -216,7 +251,9 @@ def fetch_user_videos(user_url: str, max_items: int = 60,
                 pass
         cap.clear_captcha()
 
-    return list(collected.values())[:max_items]
+    out = list(collected.values())
+    _prog(len(out), "完成", f"共抓到 {len(out)} 个作品")
+    return out[:target]
 
 
 if __name__ == "__main__":

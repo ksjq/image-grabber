@@ -60,12 +60,30 @@ def fetch_profile(user_input: str, timeout: int = 50) -> dict:
     driver = None
     try:
         driver = browser_env.make_driver(options=options)
-        cap.install_hook(driver, [POST_API, "/aweme/v1/web/aweme/post"])
+        cap.install_hook(driver, [POST_API, "/aweme/v1/web/aweme/post",
+                                  "/aweme/v1/web/user/profile/other"])
         driver.get(url)
         deadline = time.time() + timeout
         while time.time() < deadline:
             for item in cap.drain_captured(driver):
-                for aw in (item.get("data") or {}).get("aweme_list") or []:
+                data = item.get("data") or {}
+                # 主页信息接口：带 aweme_count（作品总数）
+                u = data.get("user") or {}
+                if isinstance(u, dict) and u.get("nickname"):
+                    av = u.get("avatar_larger") or u.get("avatar_thumb") or {}
+                    face = (av.get("url_list") or [""])[0]
+                    if face.startswith("//"):
+                        face = "https:" + face
+                    return {
+                        "name": u.get("nickname") or "",
+                        "face": face,
+                        "douyin_id": str(u.get("unique_id") or ""),
+                        "sec_uid": sec_uid or str(u.get("sec_uid") or ""),
+                        "fans": u.get("follower_count") or 0,
+                        "sign": str(u.get("signature") or "")[:120],
+                        "video_count": int(u.get("aweme_count") or 0),
+                    }
+                for aw in data.get("aweme_list") or []:
                     a = aw.get("author") or {}
                     if not a.get("nickname"):
                         continue
@@ -80,11 +98,12 @@ def fetch_profile(user_input: str, timeout: int = 50) -> dict:
                         "sec_uid": sec_uid or str(a.get("sec_uid") or ""),
                         "fans": a.get("follower_count") or 0,
                         "sign": str(a.get("signature") or "")[:120],
+                        "video_count": int(a.get("aweme_count") or 0),
                     }
             time.sleep(1.5)
         # 没拿到作品也返回基于 sec_uid 的占位
         return {"name": "", "face": "", "sec_uid": sec_uid,
-                "douyin_id": user_input, "fans": 0, "sign": ""}
+                "douyin_id": user_input, "fans": 0, "sign": "", "video_count": 0}
     finally:
         if driver:
             try:
@@ -148,12 +167,32 @@ def parse_aweme(item: dict) -> dict | None:
     }
 
 
-def fetch_user_videos(user_url: str, max_items: int = 60,
-                      timeout: int = 90) -> list:
-    """用登录态浏览器滚动采集博主作品。"""
+def fetch_user_videos(user_url: str, max_items: int = 0,
+                      timeout: int = 0, batch_size: int = 20,
+                      batch_pause: float = 4.0, progress=None) -> list:
+    """用登录态浏览器滚动采集博主作品。
+
+    max_items: 0/空 = 抓取全部（上限 2000）
+    batch_size/batch_pause: 每抓满 batch_size 个暂停 batch_pause 秒，分批自动抓取降低风控
+    progress: 可选回调 progress(done, phase, detail)
+    """
     if not profile_ok():
         raise RuntimeError("未登录抖音。请先运行: python creator_login.py douyin")
     url = normalize_user_url(user_url)
+    target = int(max_items or 0)
+    if target <= 0:
+        target = 2000
+    if not timeout:
+        timeout = 600 if max_items in (0, None) else max(90, int(target * 1.2 + 60))
+    batch_size = max(1, int(batch_size or 20))
+    batch_pause = max(0.0, float(batch_pause or 0.0))
+
+    def _prog(done, phase="抓取中", detail=""):
+        if progress:
+            try:
+                progress(done, phase, detail)
+            except Exception:
+                pass
 
     try:
         browser_env.require_browser("抖音博主采集")
@@ -175,8 +214,9 @@ def fetch_user_videos(user_url: str, max_items: int = 60,
         deadline = time.time() + timeout
         last_count = 0
         stall = 0
+        next_batch = batch_size
 
-        while time.time() < deadline and len(collected) < max_items:
+        while time.time() < deadline and len(collected) < target:
             # 验证码检测：出现则提示用户去浏览器处理，延长等待
             if cap.detect_captcha(driver):
                 deadline += 20  # 给用户时间完成，循环继续
@@ -187,6 +227,7 @@ def fetch_user_videos(user_url: str, max_items: int = 60,
                     p = parse_aweme(aw)
                     if p:
                         collected[p["aweme_id"]] = p
+            _prog(len(collected), "抓取中", f"已抓到 {len(collected)} 个作品…")
 
             # 滚动加载更多
             driver.execute_script("window.scrollTo(0, document.body.scrollHeight);")
@@ -196,6 +237,14 @@ def fetch_user_videos(user_url: str, max_items: int = 60,
             else:
                 stall = 0
                 last_count = len(collected)
+            # 分批：每抓满 batch_size 个暂停一会儿再继续
+            if (batch_size and len(collected) >= next_batch
+                    and len(collected) < target):
+                _prog(len(collected), "批次休息",
+                      f"已抓 {len(collected)} 个，暂停 {batch_pause:g} 秒后继续下一批…")
+                time.sleep(batch_pause)
+                next_batch = len(collected) + batch_size
+                stall = 0
             if stall >= 6:   # 连续 6 次无新增，认为到底了
                 break
     finally:
@@ -207,7 +256,8 @@ def fetch_user_videos(user_url: str, max_items: int = 60,
         cap.clear_captcha()
 
     out = list(collected.values())
-    return out[:max_items]
+    _prog(len(out), "完成", f"共抓到 {len(out)} 个作品")
+    return out[:target]
 
 
 if __name__ == "__main__":

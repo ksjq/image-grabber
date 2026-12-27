@@ -984,10 +984,28 @@ def _download_video_for_item(item: dict, quality: int = 0) -> bytes:
     return _download_ytdlp_format(fmt, page)
 
 
-def _fetch_creator_videos(uid: str, max_items: int = 60) -> list:
+def _bili_video_count(sess, uid: str) -> int:
+    """查 B站博主投稿视频总数（space/navnum 接口；失败返回 0，不影响主流程）。"""
+    try:
+        r = sess.get("https://api.bilibili.com/x/space/navnum",
+                     params={"mid": uid},
+                     headers={"Referer": f"https://space.bilibili.com/{uid}",
+                              "User-Agent": "Mozilla/5.0"},
+                     timeout=8).json()
+        if r.get("code") == 0:
+            return int((r.get("data") or {}).get("video") or 0)
+    except Exception:
+        pass
+    return 0
+
+
+def _fetch_creator_videos(uid: str, max_items: int = 0, batch_size: int = 20,
+                          batch_pause: float = 1.5, progress=None) -> list:
     """抓 B站博主动态里的视频列表（BV号/标题/封面/时长），供封面墙选取。
 
-    用动态 feed API（space 视频列表 API 有 412/-403 风控），支持 offset 分页。
+    max_items: 0/空 = 尽量抓全部（动态 feed 翻页上限 60 页）
+    batch_size/batch_pause: 每抓满 batch_size 个暂停 batch_pause 秒，分批抓取降低风控
+    progress: 可选回调 progress(done, phase, detail)
     """
     import image_scraper as s
     sess = s.make_session()
@@ -995,9 +1013,24 @@ def _fetch_creator_videos(uid: str, max_items: int = 60) -> list:
     uid = extract_bili_uid(uid)
     out, offset = [], None
     seen = set()
+    target = int(max_items or 0)
+    if target <= 0:
+        target = 2000
+    batch_size = max(1, int(batch_size or 20))
+    batch_pause = max(0.0, float(batch_pause or 0.0))
+    max_pages = 60 if target >= 2000 else max(8, min(60, target // 10 + 3))
+    next_batch = batch_size
+
+    def _prog(done, phase="抓取中", detail=""):
+        if progress:
+            try:
+                progress(done, phase, detail)
+            except Exception:
+                pass
+
     headers = {"Referer": f"https://space.bilibili.com/{uid}/dynamic",
                "User-Agent": "Mozilla/5.0"}
-    for page in range(8):  # 最多翻 8 页（约 96 条动态）
+    for page in range(max_pages):
         params = {"host_mid": uid, "features": "itemOpusStyle"}
         if offset:
             params["offset"] = offset
@@ -1035,14 +1068,21 @@ def _fetch_creator_videos(uid: str, max_items: int = 60) -> list:
                 "duration": a.get("duration") or 0,  # 秒
                 "author": str((md.get("author") or {}).get("name") or a.get("author_name") or ""),
             })
-            if len(out) >= max_items:
+            if len(out) >= target:
                 break
-        if len(out) >= max_items:
+        _prog(len(out), "抓取中", f"已抓到 {len(out)} 个视频（第 {page + 1} 页）…")
+        if len(out) >= target:
             break
+        if (batch_size and len(out) >= next_batch and len(out) < target):
+            _prog(len(out), "批次休息",
+                  f"已抓 {len(out)} 个，暂停 {batch_pause:g} 秒后继续下一批…")
+            time.sleep(batch_pause)
+            next_batch = len(out) + batch_size
         offset = data.get("offset")
         if not data.get("has_more") or not offset:
             break
-    return out
+    _prog(len(out), "完成", f"共抓到 {len(out)} 个视频")
+    return out[:target]
 
 
 @app.route("/api/credentials/status")
@@ -1190,7 +1230,7 @@ def creator_info():
             return jsonify({"uid": raw[:60], "platform": platform,
                             "name": f"{name}博主（未登录）", "face": "", "fans": 0,
                             "sign": "", "level": None, "source": "browser",
-                            "need_login": True,
+                            "need_login": True, "video_count": 0,
                             "hint": f"请在「登录凭证」面板点「辅助登录」完成扫码"})
         # 已登录：真正抓作者信息
         try:
@@ -1203,13 +1243,14 @@ def creator_info():
                             "sign": prof.get("sign") or "",
                             "level": None, "source": "browser",
                             "need_login": False, "hint": "",
+                            "video_count": int(prof.get("video_count") or 0),
                             "resolved_id": prof.get("douyin_id", "")})
         except Exception as exc:
             return jsonify({"uid": raw[:60], "platform": platform,
                             "name": f"{name}博主（信息获取失败）",
                             "face": "", "fans": 0, "sign": "",
                             "level": None, "source": "browser",
-                            "need_login": False,
+                            "need_login": False, "video_count": 0,
                             "hint": str(exc)[:80]})
 
     uid = extract_bili_uid(raw)
@@ -1218,6 +1259,7 @@ def creator_info():
     try:
         import image_scraper as s
         sess = s.make_session()
+        vcount = _bili_video_count(sess, uid)
         # 优先用动态 feed 的作者信息（接口稳定，card 接口常撞 -352 风控）
         feed_ok = False
         for attempt in range(3):
@@ -1237,6 +1279,7 @@ def creator_info():
                                 face = "https:" + face
                             return jsonify({"uid": uid, "name": ma["name"], "face": face,
                                             "fans": None, "sign": "", "level": None,
+                                            "video_count": vcount,
                                             "source": "dynamic"})
                     feed_ok = True  # feed 通了但没匹配到作者，继续用 card 补全粉丝数
                     break
@@ -1266,6 +1309,7 @@ def creator_info():
             "uid": uid, "name": card.get("name") or "", "face": face,
             "fans": data.get("follower") or 0, "sign": str(card.get("sign") or "")[:120],
             "level": card.get("level_info", {}).get("current_level") if isinstance(card.get("level_info"), dict) else None,
+            "video_count": vcount,
             "source": "card",
         })
     except Exception as exc:
@@ -1312,43 +1356,81 @@ def creator_cover():
 
 @app.route("/api/creator/videos", methods=["POST"])
 def creator_videos():
-    """输入博主 UID/主页链接，返回其视频列表（含封面 URL）供封面墙选取。
+    """抓取博主视频列表（含封面 URL）供封面墙选取 —— 后台任务 + 进度轮询。
 
     自动识别平台：B站(动态feed匿名) / 抖音 / 快手(需登录态浏览器)。
+    参数：
+      max         0/空 = 全部（默认）；>0 = 只抓前 N 个
+      batch_size  每批抓多少个后暂停一次（默认 20）
+      batch_pause 批次间暂停秒数（默认：B站 1.5s / 抖音快手 4s）
+    返回 {ok, job_id}，前端轮询 /api/progress/<job_id> 拿结果。
     """
     d = request.get_json(force=True) or {}
     raw = str(d.get("uid", "")).strip()
     # 前端主动选择的站点优先；auto 才按链接特征自动识别
     explicit = str(d.get("platform", "auto")).strip().lower()
-    platform = explicit if explicit in ("bilibili", "douyin", "kuaishou")         else detect_creator_platform(raw)
-    max_items = int(d.get("max", 60))
-
+    platform = explicit if explicit in ("bilibili", "douyin", "kuaishou") \
+        else detect_creator_platform(raw)
     try:
-        if platform == "bilibili":
-            uid = extract_bili_uid(raw)
-            if not uid:
-                return jsonify({"error": "请提供 B站 UID 或主页链接"}), 400
-            videos = _fetch_creator_videos(uid, max_items=max_items)
-            return jsonify({"uid": uid, "platform": platform,
-                            "count": len(videos), "videos": videos})
-        else:
-            # 抖音/快手：方案B浏览器采集
-            if platform == "douyin":
-                import creator_douyin as cd
-                videos = cd.fetch_user_videos(raw, max_items=max_items)
-                name = "抖音"
+        max_items = int(d.get("max") or 0)
+    except Exception:
+        max_items = 0
+    if max_items < 0:
+        max_items = 0
+    try:
+        batch_size = max(1, int(d.get("batch_size") or 20))
+    except Exception:
+        batch_size = 20
+
+    uid = ""
+    if platform == "bilibili":
+        uid = extract_bili_uid(raw)
+        if not uid:
+            return jsonify({"error": "请提供 B站 UID 或主页链接"}), 400
+
+    job_id = uuid.uuid4().hex[:12]
+    progress_update(job_id, total=max_items, done=0, phase="准备中",
+                    detail="正在启动抓取…", status="running", started_at=now())
+
+    def _run():
+        def cb(done, phase="抓取中", detail=""):
+            progress_update(job_id, done=int(done or 0), phase=phase, detail=detail)
+        try:
+            if platform == "bilibili":
+                videos = _fetch_creator_videos(uid, max_items=max_items,
+                                               batch_size=batch_size,
+                                               batch_pause=1.5, progress=cb)
+                result = {"uid": uid, "platform": platform,
+                          "count": len(videos), "videos": videos}
             else:
-                import creator_kuaishou as ck
-                videos = ck.fetch_user_videos(raw, max_items=max_items)
-                name = "快手"
-            return jsonify({"uid": raw[:60], "platform": platform,
-                            "count": len(videos), "videos": videos,
-                            "hint": f"{name}采集需先登录：python creator_login.py {platform}"})
-    except Exception as exc:
-        msg = str(exc)[:150]
-        return jsonify({"error": f"获取视频列表失败: {type(exc).__name__}: {msg}",
-                        "platform": platform,
-                        "need_login": "未登录" in msg or "profile" in msg.lower()}), 500
+                if platform == "douyin":
+                    import creator_douyin as cd
+                    videos = cd.fetch_user_videos(raw, max_items=max_items,
+                                                  batch_size=batch_size,
+                                                  batch_pause=4.0, progress=cb)
+                    name = "抖音"
+                else:
+                    import creator_kuaishou as ck
+                    videos = ck.fetch_user_videos(raw, max_items=max_items,
+                                                  batch_size=batch_size,
+                                                  batch_pause=4.0, progress=cb)
+                    name = "快手"
+                result = {"uid": raw[:60], "platform": platform,
+                          "count": len(videos), "videos": videos,
+                          "hint": f"{name}采集需先登录：python creator_login.py {platform}"}
+            progress_update(job_id, status="done", done=result["count"], phase="完成",
+                            detail=f"共抓到 {result['count']} 个视频", result=result,
+                            finished_at=now())
+        except Exception as exc:
+            msg = str(exc)[:200]
+            progress_update(job_id, status="error", phase="失败",
+                            detail=f"{type(exc).__name__}: {msg}",
+                            need_login=("未登录" in msg or "profile" in msg.lower()),
+                            finished_at=now())
+
+    threading.Thread(target=_run, daemon=True).start()
+    return jsonify({"ok": True, "job_id": job_id, "platform": platform,
+                    "uid": uid or raw[:60], "max": max_items})
 
 
 def _do_creator_batch(job_id: str, d: dict):
