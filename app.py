@@ -29,6 +29,7 @@ import sys
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime
 
 from flask import Flask, jsonify, request, send_from_directory
@@ -603,6 +604,30 @@ def _video_meta_path(vid: str) -> str:
 
 def _video_file_path(vid: str) -> str:
     return os.path.join(VIDEO_CACHE, vid + ".mp4")
+
+
+def _drop_video_cache(vid: str) -> int:
+    """删除单个视频的缓存（mp4 + 元数据），返回删除的文件数；失败静默，不阻塞批量任务。"""
+    n = 0
+    for p in (_video_file_path(vid), _video_meta_path(vid)):
+        try:
+            if os.path.exists(p):
+                os.remove(p)
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
+@contextmanager
+def _db_lock_timeout(timeout: float = 30):
+    """带超时的数据库锁：拿不到锁就报错跳过当前视频，避免任务无限卡死。"""
+    if not _db_lock.acquire(timeout=timeout):
+        raise RuntimeError(f"数据库写锁等待超过 {timeout:g} 秒，已跳过当前视频")
+    try:
+        yield
+    finally:
+        _db_lock.release()
 
 
 def _load_video_meta(vid: str) -> dict | None:
@@ -1476,6 +1501,7 @@ def _do_creator_batch(job_id: str, d: dict):
     progress_update(job_id, total=total, done=0, phase="准备中",
                     detail=f"模式:{'存封面' if mode=='cover' else '定帧截帧'} · 共{total}个视频"
                            f" · 每 {batch_size} 个暂停 {batch_pause:g} 秒")
+    cleaned = 0  # 已清理的视频缓存数（每个视频处理完立即清理）
 
     if mode == "cover":
         # 只存封面：下载封面图入库（快，不下载视频）
@@ -1520,7 +1546,7 @@ def _do_creator_batch(job_id: str, d: dict):
                     with open(os.path.join(out_dir, fname), "wb") as fh:
                         fh.write(raw)
                     comp, suspect = vf.classify_and_flags(raw, info.get("title", ""))
-                    with _db_lock:
+                    with _db_lock_timeout(30):
                         conn.execute(
                             """INSERT INTO images (task_id,author,file,rel_path,image_url,source_page,
                                width,height,bytes,sha256,composition,suspect,created_at)
@@ -1534,6 +1560,7 @@ def _do_creator_batch(job_id: str, d: dict):
                 results.append({"bvid": bv, "ok": True, "title": info.get("title", "")})
             except Exception as exc:
                 results.append({"bvid": bv, "ok": False, "reason": str(exc)[:80]})
+            progress_update(job_id, done=vi, phase="存封面", detail=f"({vi}/{total}) {bv}")
             if not _maybe_rest(vi):
                 break
         conn.close()
@@ -1609,7 +1636,7 @@ def _do_creator_batch(job_id: str, d: dict):
                         fh.write(raw2)
                     ft = f"{title} {int(fr['t'])}s"
                     comp, suspect = vf.classify_and_flags(raw2, ft)
-                    with _db_lock:
+                    with _db_lock_timeout(30):
                         conn.execute(
                             """INSERT INTO images (task_id,author,file,rel_path,image_url,source_page,
                                width,height,bytes,sha256,composition,suspect,created_at)
@@ -1623,28 +1650,21 @@ def _do_creator_batch(job_id: str, d: dict):
                                 "saved": saved, "quality": qn, "vid": vid})
             except Exception as exc:
                 results.append({"bvid": bv, "ok": False, "reason": str(exc)[:100]})
+            # 处理完一个视频就立刻释放它的缓存，避免最后集中删除上百个文件时卡住收尾
+            cur = results[-1] if results else {}
+            if bool(d.get("cleanup_cache", True)) and cur.get("vid"):
+                cleaned += _drop_video_cache(cur["vid"])
+            progress_update(job_id, done=vi, phase="下载并截帧",
+                            detail=f"({vi}/{total}) {bv}")
             if not _maybe_rest(vi):
                 break
-
-    # 批量任务完成后可选自动清理本次下载的缓存 mp4（入库图片不受影响）
-    cleaned = 0
-    if mode == "frames" and bool(d.get("cleanup_cache", True)):
-        for r in results:
-            vid = r.get("vid")
-            if not vid:
-                continue
-            try:
-                for p in (_video_file_path(vid), _video_meta_path(vid)):
-                    if os.path.exists(p):
-                        os.remove(p)
-                cleaned += 1
-            except Exception:
-                pass
 
     ok_n = sum(1 for r in results if r.get("ok"))
     stopped = _ctrl.state().get("stopped")
     result = {"ok": not stopped, "total": len(results), "success": ok_n,
               "stopped": stopped, "cleaned": cleaned, "results": results}
+    # 先把完成状态写出去（界面立即结束），再做兜底清理：
+    # 避免最后一个文件删除/收尾被系统 I/O 卡住时任务一直停在 304/305。
     progress_update(job_id, done=len(results),
                     phase="已停止" if stopped else "完成",
                     detail=(f"用户停止，已处理 {len(results)}/{total}" if stopped
@@ -1652,6 +1672,13 @@ def _do_creator_batch(job_id: str, d: dict):
                     status="stopped" if stopped else "done",
                     result=result, finished_at=now())
     job_control_drop(job_id)
+
+    # 兜底：清理本批仍未释放的视频缓存（入库图片不受影响）
+    if mode == "frames" and bool(d.get("cleanup_cache", True)):
+        for r in results:
+            vid = r.get("vid")
+            if vid and os.path.exists(_video_file_path(vid)):
+                cleaned += _drop_video_cache(vid)
     return result
 
 

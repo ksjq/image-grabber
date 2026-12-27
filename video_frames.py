@@ -152,10 +152,13 @@ def download_video(url: str, session=None) -> bytes:
                  timeout=(10, 60), stream=True)
     r.raise_for_status()
     chunks, size = [], 0
+    deadline = time.time() + 300  # 总下载时间上限，防止慢速连接把批量任务无限拖住
     for chunk in r.iter_content(1024 * 64):
         size += len(chunk)
         if size > MAX_VIDEO_BYTES:
             raise RuntimeError(f"视频超过 {MAX_VIDEO_BYTES // 1024 // 1024}MB 上限，已中止")
+        if time.time() > deadline:
+            raise RuntimeError("视频下载超时（超过 300 秒），已中止")
         chunks.append(chunk)
     return b"".join(chunks)
 
