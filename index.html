@@ -220,6 +220,10 @@
                 <span id="creatorFrameOpts" class="hidden"><input class="input" id="creatorFrameN" type="number" value="8" min="1" max="30" style="width:60px" title="每个视频截几帧">帧/视频</span>
                 <label class="check" title="⚠ 去水印不稳定，可能破坏构图，请自行鉴别"><input type="checkbox" id="creatorDewatermark"> 智能去水印</label>
                 <label class="check" title="批量截帧完成后自动删除本次下载的视频缓存，已入库图片不受影响"><input type="checkbox" id="creatorCleanup" checked> 完成清缓存</label>
+                <span class="muted" style="font-size:12px" title="大批量时分批处理：每批处理指定个数后暂停几秒再继续，降低平台风控">每批
+                  <input class="input" id="creatorBatchSize" type="number" min="1" max="200" value="10" style="width:52px"> 个 · 停
+                  <input class="input" id="creatorBatchPause" type="number" min="0" max="120" value="5" style="width:48px"> 秒
+                </span>
                 <button class="btn ghost" id="creatorPreviewBtn" disabled title="先处理一张看效果，再决定批量方案">试运行1张</button>
                 <button class="btn primary" id="creatorRunBtn" disabled>执行批量抓取</button>
               </div>
@@ -583,6 +587,6 @@
     </div>
   </div>
   <div class="toast" id="toast"></div>
-  <script src="/static/app.js?v=1.3.10"></script>
+  <script src="/static/app.js?v=1.3.11"></script>
 </body>
 </html>

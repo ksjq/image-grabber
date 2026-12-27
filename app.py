@@ -122,6 +122,16 @@ def job_control_drop(job_id: str):
         JOB_CONTROLS.pop(job_id, None)
 
 
+def _sleep_with_control(ctrl, seconds: float) -> bool:
+    """可被暂停/停止打断的等待。返回 False 表示收到停止信号。"""
+    end = time.time() + max(0.0, float(seconds or 0))
+    while time.time() < end:
+        if not ctrl.wait_if_paused():
+            return False
+        time.sleep(min(0.5, max(0.0, end - time.time())))
+    return True
+
+
 def now() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -1434,15 +1444,38 @@ def creator_videos():
 
 
 def _do_creator_batch(job_id: str, d: dict):
-    """后台执行批量抓取，实时写进度到 PROGRESS[job_id]。"""
+    """后台执行批量抓取，实时写进度到 PROGRESS[job_id]。
+
+    大批量（如 300+ 个视频）自动分批：每处理 batch_size 个暂停 batch_pause 秒，
+    期间可被暂停/停止打断；避免连续请求过密触发平台风控。
+    """
     bvids = d.get("bvids") or []
     mode = d.get("mode", "cover")  # cover | frames
     videos = d.get("videos") or []  # 前端传来的完整视频信息（含封面）
     vmap = {v.get("bvid"): v for v in videos}
     results = []
     total = len(bvids)
+    try:
+        batch_size = max(1, int(d.get("batch_size") or 10))
+    except Exception:
+        batch_size = 10
+    try:
+        batch_pause = max(0.0, float(d.get("batch_pause") if d.get("batch_pause") is not None else 5.0))
+    except Exception:
+        batch_pause = 5.0
+    _ctrl = job_control(job_id)
+
+    def _maybe_rest(vi: int) -> bool:
+        """每处理完一批就休息一下；返回 False 表示收到停止信号。"""
+        if batch_size and vi % batch_size == 0 and vi < total:
+            progress_update(job_id, done=vi, phase="批次休息",
+                            detail=f"已完成 {vi}/{total}，暂停 {batch_pause:g} 秒后继续下一批…")
+            return _sleep_with_control(_ctrl, batch_pause)
+        return True
+
     progress_update(job_id, total=total, done=0, phase="准备中",
-                    detail=f"模式:{'存封面' if mode=='cover' else '定帧截帧'} · 共{total}个视频")
+                    detail=f"模式:{'存封面' if mode=='cover' else '定帧截帧'} · 共{total}个视频"
+                           f" · 每 {batch_size} 个暂停 {batch_pause:g} 秒")
 
     if mode == "cover":
         # 只存封面：下载封面图入库（快，不下载视频）
@@ -1456,8 +1489,7 @@ def _do_creator_batch(job_id: str, d: dict):
         out_dir = os.path.join(GALLERY_ROOT, folder)
         os.makedirs(out_dir, exist_ok=True)
         import image_scraper as s
-        sess = s.make_session()
-        _ctrl = job_control(job_id)
+        sess = s.make_session(use_proxy=False)   # 封面 CDN 都在国内，直连即可
         for vi, bv in enumerate(bvids, 1):
             if not _ctrl.wait_if_paused():
                 break
@@ -1466,9 +1498,19 @@ def _do_creator_batch(job_id: str, d: dict):
             cover = info.get("cover") or ""
             if not cover:
                 results.append({"bvid": bv, "ok": False, "reason": "无封面"})
+                if not _maybe_rest(vi):
+                    break
                 continue
             try:
-                r = sess.get(cover, headers={"Referer": "https://www.bilibili.com/"}, timeout=15)
+                # 按来源选 Referer（抖音/快手封面用各自站点，否则 CDN 可能 403）
+                low = (cover + " " + str(info.get("url") or "") + " " + str(bv)).lower()
+                if "douyin" in low or "douyinpic" in low or str(bv).startswith("dy_"):
+                    referer = "https://www.douyin.com/"
+                elif "kuaishou" in low or str(bv).startswith("ks_"):
+                    referer = "https://www.kuaishou.com/"
+                else:
+                    referer = "https://www.bilibili.com/"
+                r = sess.get(cover, headers={"Referer": referer}, timeout=15)
                 r.raise_for_status()
                 img = Image.open(_io.BytesIO(r.content)).convert("RGB")
                 buf = _io.BytesIO(); img.save(buf, format="JPEG", quality=90)
@@ -1492,6 +1534,8 @@ def _do_creator_batch(job_id: str, d: dict):
                 results.append({"bvid": bv, "ok": True, "title": info.get("title", "")})
             except Exception as exc:
                 results.append({"bvid": bv, "ok": False, "reason": str(exc)[:80]})
+            if not _maybe_rest(vi):
+                break
         conn.close()
 
     else:
@@ -1504,7 +1548,6 @@ def _do_creator_batch(job_id: str, d: dict):
             quality = 0
         frame_mode = d.get("frame_mode", "count")  # count | interval
         frame_arg = d.get("frame_arg", 10)
-        _ctrl = job_control(job_id)
         for vi, bv in enumerate(bvids, 1):
             if not _ctrl.wait_if_paused():
                 break
@@ -1580,6 +1623,8 @@ def _do_creator_batch(job_id: str, d: dict):
                                 "saved": saved, "quality": qn, "vid": vid})
             except Exception as exc:
                 results.append({"bvid": bv, "ok": False, "reason": str(exc)[:100]})
+            if not _maybe_rest(vi):
+                break
 
     # 批量任务完成后可选自动清理本次下载的缓存 mp4（入库图片不受影响）
     cleaned = 0

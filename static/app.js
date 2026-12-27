@@ -529,7 +529,7 @@ function progressHTML(done, total, label) {
   return `<div class="pbar-wrap"><div class="pbar-label">${esc(label||'')} <b>${done}/${total}</b></div>` +
          `<div class="pbar"><div class="pbar-fill" style="width:${pct}%"></div></div></div>`;
 }
-async function pollJob(jobId, onTick, timeoutMs = 1800000) {
+async function pollJob(jobId, onTick, timeoutMs = 21600000) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     const p = await api('/api/progress/' + encodeURIComponent(jobId));
@@ -837,7 +837,9 @@ $('#creatorRunBtn').addEventListener('click', async () => {
   if (!bvids.length) return;
   const body = {mode, bvids, videos: creatorState.videos.filter(v => creatorState.selected.has(v.bvid)),
                 dewatermark: $('#creatorDewatermark').checked,
-                cleanup_cache: $('#creatorCleanup').checked};
+                cleanup_cache: $('#creatorCleanup').checked,
+                batch_size: Math.max(1, parseInt($('#creatorBatchSize').value) || 10),
+                batch_pause: Math.max(0, parseFloat($('#creatorBatchPause').value) || 0)};
   if (mode === 'frames') {
     body.quality = $('#creatorQuality').value;
     body.frame_mode = 'count';
@@ -857,7 +859,7 @@ $('#creatorRunBtn').addEventListener('click', async () => {
         toast('试运行失败，按原设置继续');
       }
     }
-    if (!confirm(`将对 ${bvids.length} 个视频各截取 ${body.frame_arg} 帧并入库${body.dewatermark?'（去水印）':'（保留水印）'}，继续？`)) return;
+    if (!confirm(`将对 ${bvids.length} 个视频各截取 ${body.frame_arg} 帧并入库${body.dewatermark?'（去水印）':'（保留水印）'}（每批 ${body.batch_size} 个，暂停 ${body.batch_pause} 秒），继续？`)) return;
   }
   const btn = $('#creatorRunBtn');
   btn.disabled = true;
