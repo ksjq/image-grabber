@@ -140,7 +140,8 @@
                 <option value="regular">标准 regular</option>
               </select>
               <button class="btn primary" id="pixivSearchBtn">搜索</button>
-              <button class="btn ghost" id="pixivCookieBtn" title="填写 PHPSESSID 以访问 R-18 / 仅登录可见作品">Pixiv Cookie</button>
+              <button class="btn ghost" id="pixivLoginBtn" title="打开浏览器登录 Pixiv，自动提取 PHPSESSID 保存">自动登录获取 Cookie</button>
+              <button class="btn ghost" id="pixivCookieBtn" title="手动填写 PHPSESSID 以访问 R-18 / 仅登录可见作品">Pixiv Cookie</button>
             </div>
             <div class="hint" id="pixivHint">Pixiv 在海外：请确认 <code>proxy.json</code> / <code>IMG_PROXY</code> 已配置代理（与 YouTube 相同）；R-18 或仅登录可见作品需填 Pixiv Cookie（PHPSESSID）。搜索结果可单张/多页保存到图库，按 SHA256 去重。</div>
             <div class="image-grid" id="pixivResults"></div>
@@ -610,6 +611,6 @@
     </div>
   </div>
   <div class="toast" id="toast"></div>
-  <script src="/static/app.js?v=1.3.12"></script>
+  <script src="/static/app.js?v=1.3.13"></script>
 </body>
 </html>

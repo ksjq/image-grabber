@@ -11,6 +11,7 @@
 - **多视频批量截帧/存封面也分批**：每处理 10 个自动暂停 5 秒（界面可改「每批 N 个 · 停 N 秒」），暂停/停止可打断；轮询超时由 30 分钟放宽到 6 小时；存封面按来源选 Referer（抖音/快手 CDN 不再 403）
 - **修复批量截帧收尾卡在 304/305**：每个视频处理完就更新进度并立即释放该视频缓存，完成状态在兜底清理前写出；数据库写锁等待加 30 秒超时；视频下载总时长上限 300 秒（避免单个视频/收尾清理卡死整个批量任务）
 - **P站（Pixiv）按 PID 搜索（独立搜索口，仅源码版，未打进 v1.4.5 发布包）**：侧栏新增「P站搜索」，支持 PID / 作品链接（多个用空格或逗号分隔）；后端 `pixiv_api.py` 走 Pixiv 网页 ajax 接口（`/ajax/illust/{pid}`、`/ajax/illust/{pid}/pages`），图片下载带 `Referer: https://www.pixiv.net/`，支持原图 / regular 画质、SHA256 去重、可选 Pixiv Cookie（PHPSESSID，R-18 需要）；海外站点走 `proxy.json` / `IMG_PROXY`
+- **Pixiv 登录自动获取 Cookie**：新增 `login_pixiv.py`（`python login_pixiv.py [--proxy URL]`）——打开 Chromium 系浏览器临时窗口，登录后自动检测并校验 `PHPSESSID`（登录后格式 `数字_随机串` + 同源 `/ajax/my_profile` 校验），写入 `api_keys.json` 的 `pixiv_cookie`；「P站搜索」页新增「自动登录获取 Cookie」按钮（`/api/pixiv/login` 后台执行 + 状态轮询）
 
 ## [1.4.4] - 2026-12-24
 

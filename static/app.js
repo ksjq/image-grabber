@@ -146,6 +146,35 @@ async function savePixiv(idx) {
   }
 }
 
+async function pixivAutoLogin() {
+  const btn = $('#pixivLoginBtn');
+  btn.disabled = true;
+  try {
+    const d = await api('/api/pixiv/login', jsonOpts('POST', {}));
+    toast(d.msg || '已启动 Pixiv 登录，请在浏览器窗口中登录');
+  } catch (e) {
+    btn.disabled = false;
+    return;
+  }
+  const timer = setInterval(async () => {
+    let s;
+    try { s = await api('/api/pixiv/status'); } catch (e) { return; }
+    const lg = s.login || {};
+    if (lg.status === 'running') {
+      $('#pixivHint').textContent = '状态：' + (lg.detail || '等待在浏览器中登录 Pixiv…');
+      return;
+    }
+    clearInterval(timer);
+    btn.disabled = false;
+    if (lg.status === 'done') toast('Pixiv 登录成功，Cookie 已保存');
+    else if (lg.status === 'cancelled') toast('已取消：登录窗口被关闭');
+    else if (lg.status === 'timeout') toast('等待超时，未检测到登录');
+    else if (lg.status === 'error') toast(lg.detail || 'Pixiv 登录失败');
+    loadPixivView();
+  }, 2000);
+  setTimeout(() => { clearInterval(timer); btn.disabled = false; }, 300000);
+}
+
 async function editPixivCookie() {
   let cur = {};
   try { cur = await api('/api/pixiv/status'); } catch (e) {}
@@ -1464,6 +1493,7 @@ $('#browserBannerExit').addEventListener('click', async () => {
 
 // ---------- P站 PID 搜索事件 ----------
 $('#pixivSearchBtn').addEventListener('click', searchPixiv);
+$('#pixivLoginBtn').addEventListener('click', pixivAutoLogin);
 $('#pixivCookieBtn').addEventListener('click', editPixivCookie);
 $('#pixivInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchPixiv(); });
 

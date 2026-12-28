@@ -1766,6 +1766,13 @@ def api_pixiv_cookie():
     return jsonify(pixiv_api.set_cookie(d.get("cookie", "")))
 
 
+@app.route("/api/pixiv/login", methods=["POST"])
+def api_pixiv_login():
+    """后台启动「登录自动获取 Cookie」：打开浏览器登录 Pixiv，自动提取 PHPSESSID。"""
+    import pixiv_api
+    return jsonify(pixiv_api.login_async())
+
+
 @app.route("/api/pixiv/search", methods=["POST"])
 def api_pixiv_search():
     """按作品 PID 查询（支持多个 PID/链接，最多 20 个），返回作品信息与每页地址。"""

@@ -27,6 +27,8 @@ _ALLOWED_HOSTS = ("pximg.net", "pixiv.net", "pixiv.org")
 _CACHE_TTL = 600
 _API_CACHE = {}
 _lock = threading.Lock()
+_LOGIN_STATE = {"status": "idle", "detail": ""}
+_login_lock = threading.Lock()
 
 
 class PixivError(RuntimeError):
@@ -86,8 +88,47 @@ def status() -> dict:
         proxy = s.get_proxy_config() or {}
     except Exception:
         pass
+    with _login_lock:
+        login = dict(_LOGIN_STATE)
     return {"cookie": bool(get_cookie()), "proxy": bool(proxy),
-            "proxy_value": proxy.get("https") or proxy.get("http") or ""}
+            "proxy_value": proxy.get("https") or proxy.get("http") or "",
+            "login": login}
+
+
+def login_async() -> dict:
+    """后台启动「登录自动获取 Cookie」：打开浏览器让用户登录 Pixiv，脚本自动提取 PHPSESSID。"""
+    try:
+        import browser_env
+        browser = browser_env.require_browser("Pixiv 登录")
+        bname = browser.get("name") or "浏览器"
+    except Exception as e:
+        return {"ok": False, "reason": str(e)[:300]}
+    with _login_lock:
+        if _LOGIN_STATE.get("status") == "running":
+            return {"ok": False, "reason": "Pixiv 登录正在进行中，请在弹出的浏览器窗口里完成登录"}
+        _LOGIN_STATE.update({"status": "running",
+                             "detail": f"正在打开 {bname}，请在窗口中登录 Pixiv…"})
+
+    def _worker():
+        try:
+            import login_pixiv as lp
+            rc = lp.main([])
+            err = getattr(lp, "LAST_ERROR", "")
+            if rc == 2:
+                st = {"status": "cancelled", "detail": err or "登录窗口已关闭，本次登录已取消"}
+            elif rc == 3:
+                st = {"status": "timeout", "detail": err or "等待超时，未检测到登录"}
+            elif rc == 0:
+                st = {"status": "done", "detail": "登录成功，Cookie 已保存"}
+            else:
+                st = {"status": "error", "detail": err or "登录失败（详情见日志）"}
+        except Exception as e:
+            st = {"status": "error", "detail": f"{type(e).__name__}: {str(e)[:200]}"}
+        with _login_lock:
+            _LOGIN_STATE.update(st)
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"ok": True, "msg": f"已启动 Pixiv 登录，请在 {bname} 窗口中登录"}
 
 
 def extract_pids(text: str) -> list:
