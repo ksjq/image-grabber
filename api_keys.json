@@ -7,5 +7,7 @@
   "_bilibili_cookie说明": "B站高画质需要登录 Cookie。可在界面点「登录」生成，或填 IMG_BILIBILI_COOKIE 环境变量。不要把 cookie 提交到公开仓库。",
   "bilibili_cookie": "",
   "_pixiv_cookie说明": "Pixiv 登录 Cookie（PHPSESSID），仅源码版「P站搜索」使用；R-18 / 仅登录可见作品需要。可在界面点「Pixiv Cookie」填写，不要提交到公开仓库。",
-  "pixiv_cookie": ""
+  "pixiv_cookie": "",
+  "_web_password说明": "图片库前端访问密码（PBKDF2 加盐哈希，由 set_password.py 或界面「设置密码」写入；留空 = 不启用密码）。忘记密码可运行 python set_password.py --clear。",
+  "web_password": ""
 }

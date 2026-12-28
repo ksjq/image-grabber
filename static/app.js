@@ -10,6 +10,10 @@ async function api(url, opts = {}) {
   const r = await fetch(url, opts);
   let data;
   try { data = await r.json(); } catch { data = {}; }
+  if (r.status === 401 && data.need_login) {
+    location.href = '/login';
+    throw new Error('需要访问密码');
+  }
   if (!r.ok) { toast(data.error || '请求失败'); throw new Error(data.error || 'error'); }
   return data;
 }
@@ -1491,6 +1495,37 @@ $('#browserBannerExit').addEventListener('click', async () => {
   } catch (e) { toast('退出失败'); }
 });
 
+// ---------- 前端访问密码（可选） ----------
+async function initAuth() {
+  const btn = $('#authBtn');
+  if (!btn) return;
+  let s = {};
+  try { s = await api('/api/auth/status'); } catch (e) { return; }
+  if (s.enabled) {
+    btn.textContent = '🔒 锁定';
+    btn.title = '锁定图片库（退出当前登录，下次打开需重新输入密码）';
+  } else {
+    btn.textContent = '🔑 设置密码';
+    btn.title = '给图片库前端设置访问密码（未设置时免密访问）';
+  }
+  btn.onclick = async () => {
+    if (s.enabled) {
+      if (!confirm('锁定图片库？\n锁定后再次打开前端需要输入访问密码。')) return;
+      try { await api('/api/auth/logout', jsonOpts('POST', {})); } catch (e) {}
+      location.href = '/login';
+      return;
+    }
+    const pw = prompt('设置图片库访问密码（至少 4 位；留空或取消则不变）：\n设置后打开前端需输入密码，图库图片与接口也会一并受保护。');
+    if (pw === null) return;
+    if (pw.length < 4) return toast('密码至少 4 位');
+    try {
+      await api('/api/auth/set', jsonOpts('POST', { password: pw }));
+      toast('已开启访问密码（当前浏览器保持登录，下次打开需输入）');
+      initAuth();
+    } catch (e) {}
+  };
+}
+
 // ---------- P站 PID 搜索事件 ----------
 $('#pixivSearchBtn').addEventListener('click', searchPixiv);
 $('#pixivLoginBtn').addEventListener('click', pixivAutoLogin);
@@ -1505,3 +1540,4 @@ checkVersion();
 initDisclaimer();
 loadBrowserStatus();
 checkLoginTips();
+initAuth();

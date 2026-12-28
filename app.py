@@ -32,11 +32,12 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, redirect, request, send_from_directory
 
 import image_scraper as scraper
 
 import runtime_paths as _rp
+import web_auth
 BASE_DIR = _rp.DATA_DIR          # 数据目录：源码=脚本目录，exe=exe 同级（可写）
 DB_PATH = _rp.data_path("manager.db")
 GALLERY_ROOT = _rp.data_path("gallery")
@@ -528,6 +529,89 @@ def run_task_worker(task_id: int, run_id: int) -> None:
     finally:
         with _running_lock:
             _running.discard(task_id)
+
+
+# ---------------------------------------------------------------- 前端访问密码（可选）
+# 在 api_keys.json 设置 web_password 后启用：未登录时页面跳 /login，API 返回 401。
+# 未设置密码时完全不拦截（保持原有免密行为）。
+
+_PUBLIC_PATHS = ("/login", "/api/auth/", "/static/", "/favicon.ico")
+
+
+@app.before_request
+def _web_auth_gate():
+    if not web_auth.is_enabled():
+        return None
+    p = request.path or "/"
+    if p.startswith(_PUBLIC_PATHS):
+        return None
+    if web_auth.check_token(request.cookies.get(web_auth.COOKIE_NAME, "")):
+        return None
+    if p.startswith("/api/"):
+        return jsonify({"error": "需要访问密码", "need_login": True}), 401
+    return redirect("/login")
+
+
+@app.route("/login")
+def login_page():
+    if not web_auth.is_enabled():
+        return redirect("/")
+    try:
+        return send_from_directory(_rp.RES_DIR, "login.html")
+    except Exception:
+        return "login.html 缺失", 500
+
+
+@app.route("/api/auth/status")
+def api_auth_status():
+    enabled = web_auth.is_enabled()
+    authed = (not enabled) or web_auth.check_token(request.cookies.get(web_auth.COOKIE_NAME, ""))
+    return jsonify({"enabled": enabled, "authed": authed})
+
+
+def _set_auth_cookie(resp):
+    resp.set_cookie(web_auth.COOKIE_NAME, web_auth.make_token(),
+                    max_age=web_auth.TOKEN_TTL, httponly=True, samesite="Lax", path="/")
+    return resp
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def api_auth_login():
+    d = request.get_json(force=True) or {}
+    if not web_auth.is_enabled():
+        return jsonify({"ok": True, "enabled": False})
+    if not web_auth.verify_password(str(d.get("password", ""))):
+        time.sleep(0.8)  # 减缓暴力尝试
+        return jsonify({"error": "密码错误"}), 403
+    return _set_auth_cookie(jsonify({"ok": True}))
+
+
+@app.route("/api/auth/logout", methods=["POST"])
+def api_auth_logout():
+    resp = jsonify({"ok": True})
+    resp.delete_cookie(web_auth.COOKIE_NAME, path="/")
+    return resp
+
+
+@app.route("/api/auth/set", methods=["POST"])
+def api_auth_set():
+    """设置/清除访问密码：已设置时需已登录（有效 Cookie）或提供当前密码。"""
+    d = request.get_json(force=True) or {}
+    new = str(d.get("password", "") or "")
+    cur = str(d.get("current", "") or "")
+    if web_auth.is_enabled():
+        tok_ok = web_auth.check_token(request.cookies.get(web_auth.COOKIE_NAME, ""))
+        if not tok_ok and not web_auth.verify_password(cur):
+            return jsonify({"error": "需要先登录或输入当前密码"}), 403
+    if new == "":
+        web_auth.clear_password()
+        resp = jsonify({"ok": True, "enabled": False})
+        resp.delete_cookie(web_auth.COOKIE_NAME, path="/")
+        return resp
+    r = web_auth.set_password(new)
+    if not r.get("ok"):
+        return jsonify({"error": r.get("error", "设置失败")}), 400
+    return _set_auth_cookie(jsonify({"ok": True, "enabled": True}))
 
 
 # ---------------------------------------------------------------- 页面/静态

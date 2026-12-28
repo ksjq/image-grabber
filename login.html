@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>图片抓取管理器 · 访问验证</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: #f4f6fb; color: #1f2430;
+      font-family: "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif;
+    }
+    .card {
+      width: min(380px, 92vw); background: #fff; border: 1px solid #e3e8f0; border-radius: 14px;
+      box-shadow: 0 12px 40px rgba(31, 36, 48, .10); padding: 30px 28px 26px;
+    }
+    .icon { font-size: 34px; text-align: center; margin-bottom: 6px; }
+    h1 { font-size: 19px; text-align: center; margin: 0 0 6px; }
+    .sub { font-size: 12px; color: #7a8396; text-align: center; margin: 0 0 20px; }
+    input {
+      width: 100%; padding: 11px 12px; border: 1px solid #d5dbe6; border-radius: 9px;
+      font-size: 15px; outline: none; margin-bottom: 12px; background: #fbfcfe;
+    }
+    input:focus { border-color: #5b6ef5; box-shadow: 0 0 0 3px rgba(91, 110, 245, .14); }
+    button {
+      width: 100%; padding: 11px 12px; border: 0; border-radius: 9px; background: #5b6ef5;
+      color: #fff; font-size: 15px; cursor: pointer; font-weight: 600;
+    }
+    button:hover { background: #4a5ce0; }
+    button:disabled { opacity: .6; cursor: default; }
+    .err { color: #c0392b; font-size: 12px; min-height: 18px; margin-top: 10px; text-align: center; }
+    .tip { color: #7a8396; font-size: 11px; margin-top: 14px; line-height: 1.7; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon">🔒</div>
+    <h1>图片抓取管理器</h1>
+    <p class="sub">前端已启用访问密码，请输入密码进入</p>
+    <input id="pw" type="password" placeholder="访问密码" autocomplete="current-password" autofocus>
+    <button id="go">进入</button>
+    <div class="err" id="err"></div>
+    <div class="tip">密码只保存在本机 api_keys.json（加盐哈希）。<br>忘记密码可在源码目录运行 <code>python set_password.py --clear</code> 清除。</div>
+  </div>
+  <script>
+    const pw = document.getElementById('pw');
+    const go = document.getElementById('go');
+    const err = document.getElementById('err');
+    async function submit() {
+      const v = pw.value;
+      if (!v) { err.textContent = '请输入密码'; return; }
+      go.disabled = true; err.textContent = '';
+      try {
+        const r = await fetch('/api/auth/login', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: v })
+        });
+        let d = {};
+        try { d = await r.json(); } catch (e) {}
+        if (r.ok) { location.href = '/'; return; }
+        err.textContent = d.error || '密码错误';
+      } catch (e) {
+        err.textContent = '请求失败，请确认服务仍在运行';
+      }
+      go.disabled = false; pw.select();
+    }
+    go.addEventListener('click', submit);
+    pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+    fetch('/api/auth/status').then(r => r.json()).then(s => {
+      if (!s.enabled || s.authed) location.href = '/';
+    }).catch(() => {});
+  </script>
+</body>
+</html>

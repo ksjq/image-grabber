@@ -26,6 +26,7 @@ PACKAGING_DIR = os.path.join(HERE, "packaging")
 # 随程序打包的只读资源（相对 HERE）
 DATAS = [
     ("index.html", "."),
+    ("login.html", "."),
     ("static", "static"),
     ("face_detection_yunet_2023mar.onnx", "."),
     ("api_keys.json", "."),   # 空模板，首次运行复制到数据目录
@@ -35,7 +36,7 @@ DATAS = [
 # 需要显式包含的隐藏导入（PyInstaller 静态分析可能漏掉）
 HIDDEN_IMPORTS = [
     "runtime_paths", "desktop", "browser_env", "version", "captcha_state", "updater",
-    "credentials",
+    "credentials", "web_auth",
     "image_scraper", "video_frames", "link_parser", "platform_extractors",
     "face_filter", "remove_watermark", "watermark_auto", "watermark_strategies",
     "creator_capture", "creator_douyin", "creator_kuaishou", "creator_login",

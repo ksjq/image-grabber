@@ -12,6 +12,7 @@
 - **修复批量截帧收尾卡在 304/305**：每个视频处理完就更新进度并立即释放该视频缓存，完成状态在兜底清理前写出；数据库写锁等待加 30 秒超时；视频下载总时长上限 300 秒（避免单个视频/收尾清理卡死整个批量任务）
 - **P站（Pixiv）按 PID 搜索（独立搜索口，仅源码版，未打进 v1.4.5 发布包）**：侧栏新增「P站搜索」，支持 PID / 作品链接（多个用空格或逗号分隔）；后端 `pixiv_api.py` 走 Pixiv 网页 ajax 接口（`/ajax/illust/{pid}`、`/ajax/illust/{pid}/pages`），图片下载带 `Referer: https://www.pixiv.net/`，支持原图 / regular 画质、SHA256 去重、可选 Pixiv Cookie（PHPSESSID，R-18 需要）；海外站点走 `proxy.json` / `IMG_PROXY`
 - **Pixiv 登录自动获取 Cookie**：新增 `login_pixiv.py`（`python login_pixiv.py [--proxy URL]`）——打开 Chromium 系浏览器临时窗口，登录后自动检测并校验 `PHPSESSID`（登录后格式 `数字_随机串` + 同源 `/ajax/my_profile` 校验），写入 `api_keys.json` 的 `pixiv_cookie`；「P站搜索」页新增「自动登录获取 Cookie」按钮（`/api/pixiv/login` 后台执行 + 状态轮询）
+- **前端访问密码（可选）**：`web_auth.py` + `login.html` + `set_password.py`；设置密码后未登录访问页面会跳 `/login`，所有 `/api/*` 与 `/media/*` 返回 401/跳转，`/static/*`、`/api/auth/*` 放行；密码以 PBKDF2-HMAC-SHA256 加盐哈希存 `api_keys.json` 的 `web_password`，登录用 HMAC 签名 HttpOnly Cookie（`ig_auth`，7 天）；顶栏新增「🔑 设置密码 / 🔒 锁定」按钮；未设置密码时行为不变
 
 ## [1.4.4] - 2026-12-24
 
