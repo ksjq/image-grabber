@@ -23,7 +23,9 @@
         <button class="nav-item active" data-view="dashboard"><span class="ni">◫</span>概览</button>
         <button class="nav-item" data-view="tasks"><span class="ni">≡</span>抓取任务</button>
         <button class="nav-item" data-view="images"><span class="ni">▤</span>图片库</button>
+        <!-- <PIXIV_NAV_BEGIN> -->
         <button class="nav-item" data-view="pixiv"><span class="ni">✦</span>P站搜索</button>
+        <!-- <PIXIV_NAV_END> -->
         <button class="nav-item" data-view="video"><span class="ni">▷</span>视频截帧</button>
         <button class="nav-item" data-view="runs"><span class="ni">◷</span>执行日志</button>
       </nav>
@@ -139,6 +141,7 @@
           </div>
         </section>
 
+        <!-- <PIXIV_VIEW_BEGIN> -->
         <!-- P站 PID 搜索（源码版独立搜索口） -->
         <section class="view hidden" id="view-pixiv">
           <div class="panel">
@@ -161,6 +164,7 @@
             <div class="empty hidden" id="pixivEmpty">输入作品 PID 后点「搜索」，结果会显示在这里。</div>
           </div>
         </section>
+        <!-- <PIXIV_VIEW_END> -->
 
         <!-- 视频截帧 -->
         <section class="view hidden" id="view-video">

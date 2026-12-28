@@ -160,6 +160,21 @@ INSTALLER_BUILD_CMD = (
 )
 
 
+def _clean_api_keys_for_package(path: str) -> bytes:
+    """打包进 zip 的 api_keys 模板剔除仅源码版的 pixiv 字段（P站不随安装包发布）。"""
+    try:
+        import json
+        with open(path, "r", encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        for k in list(cfg.keys()):
+            if k == "pixiv_cookie" or k.startswith("_pixiv"):
+                cfg.pop(k, None)
+        return (json.dumps(cfg, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    except Exception:
+        with open(path, "rb") as fh:
+            return fh.read()
+
+
 def build_windows(ver):
     exe = os.path.join(HERE, "dist", APP_NAME + ".exe")
     installer = os.path.join(HERE, "dist", "安装器.exe")
@@ -188,7 +203,11 @@ def build_windows(ver):
         z.write(exe, APP_NAME + ".exe")
         for f in ("api_keys.json", "proxy.json", "README.md"):
             p = os.path.join(HERE, f)
-            if os.path.exists(p):
+            if not os.path.exists(p):
+                continue
+            if f == "api_keys.json":
+                z.writestr(f, _clean_api_keys_for_package(p))
+            else:
                 z.write(p, f)
     return path
 

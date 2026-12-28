@@ -1945,8 +1945,10 @@ def video_cache_clear():
     return jsonify({"ok": True, "job_id": job_id})
 
 
+# <PIXIV_SOURCE_ONLY_BEGIN>
 # ---------------------------------------------------------------- P站按 PID 搜索（源码版独立搜索口）
 # 仅在源码版提供，不并入原有抓取任务/图源；依赖 pixiv_api.py（延迟导入，打包版不主动加载）。
+# 打包时 build.py 会整段移除本 BEGIN/END 之间的代码与 pixiv_api.py / login_pixiv.py。
 
 @app.route("/api/pixiv/status")
 def api_pixiv_status():
@@ -2081,6 +2083,7 @@ def api_pixiv_save():
                     "failed": failed, "ugoira_note": info.get("ugoira_note", "")})
 
 
+# <PIXIV_SOURCE_ONLY_END>
 # ---------------------------------------------------------------- 统计
 
 @app.route("/api/update/check")

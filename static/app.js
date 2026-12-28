@@ -60,11 +60,14 @@ function loadView() {
   if (state.view === 'dashboard') loadDashboard();
   else if (state.view === 'tasks') loadTasks();
   else if (state.view === 'images') loadImages();
+  // <PIXIV_BRANCH_BEGIN>
   else if (state.view === 'pixiv') loadPixivView();
+  // <PIXIV_BRANCH_END>
   else if (state.view === 'video') loadVideoView();
   else if (state.view === 'runs') loadRuns();
 }
 
+// <PIXIV_JS_BEGIN>
 // ---------- P站 PID 搜索（源码版独立搜索口） ----------
 const pixivState = { results: [] };
 
@@ -197,6 +200,7 @@ async function editPixivCookie() {
     loadPixivView();
   } catch (e) {}
 }
+// <PIXIV_JS_END>
 
 // ---------- 概览 ----------
 async function loadDashboard() {
@@ -1654,11 +1658,13 @@ $('#authLockBtn').addEventListener('click', lockAuth);
 $('#galleryUnlockBtn').addEventListener('click', unlockGallery);
 $('#galleryPw').addEventListener('keydown', (e) => { if (e.key === 'Enter') unlockGallery(); });
 
+// <PIXIV_EVENTS_BEGIN>
 // ---------- P站 PID 搜索事件 ----------
 $('#pixivSearchBtn').addEventListener('click', searchPixiv);
 $('#pixivLoginBtn').addEventListener('click', pixivAutoLogin);
 $('#pixivCookieBtn').addEventListener('click', editPixivCookie);
 $('#pixivInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchPixiv(); });
+// <PIXIV_EVENTS_END>
 
 // ---------- 启动 ----------
 loadFilters();

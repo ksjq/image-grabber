@@ -13,9 +13,11 @@
 不含任何用户数据（图库/数据库/浏览器登录态/API key），也不捆绑任何浏览器。
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP_NAME = "图片抓取管理器"
@@ -49,7 +51,80 @@ HIDDEN_IMPORTS = [
 EXCLUDES = [
     "dy_resolve_interactive",  # 交互式调试脚本，不需要进包
     "tkinter", "matplotlib", "scipy", "pandas",
+    "pixiv_api", "login_pixiv",  # P站（Pixiv）仅源码版功能，打包版不包含
 ]
+
+# 仅源码版功能（Pixiv）：打包前从临时副本里剔除这些文件与标记块
+PIXIV_FILES = ("pixiv_api.py", "login_pixiv.py")
+PIXIV_MARK_RE = re.compile(
+    r"^[^\n]*<PIXIV_[A-Z_]+_BEGIN>[^\n]*\n.*?^[^\n]*<PIXIV_[A-Z_]+_END>[^\n]*(?:\n|$)",
+    re.M | re.S,
+)
+
+
+def _strip_pixiv(stage: str):
+    """从打包临时副本剔除 P站（Pixiv）接口/界面/配置，返回残留关键字列表。"""
+    for fn in PIXIV_FILES:
+        p = os.path.join(stage, fn)
+        if os.path.exists(p):
+            os.remove(p)
+    for rel in ("app.py", "index.html", "static/app.js"):
+        p = os.path.join(stage, rel)
+        if not os.path.exists(p):
+            continue
+        with open(p, "r", encoding="utf-8") as fh:
+            text = fh.read()
+        text = PIXIV_MARK_RE.sub("", text)
+        text = text.replace("pixiv:'P站搜索', ", "")
+        # 任务表单里的站点示例换成非 Pixiv，避免打包版出现任何 pixiv 字样
+        text = text.replace("例如 pixiv.net / artstation.com", "例如 bilibili.com / artstation.com")
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    # api_keys 模板去掉 pixiv_cookie 字段
+    p = os.path.join(stage, "api_keys.json")
+    if os.path.exists(p):
+        try:
+            import json as _json
+            with open(p, "r", encoding="utf-8") as fh:
+                cfg = _json.load(fh)
+            for k in list(cfg.keys()):
+                if k == "pixiv_cookie" or k.startswith("_pixiv"):
+                    cfg.pop(k, None)
+            with open(p, "w", encoding="utf-8") as fh:
+                _json.dump(cfg, fh, ensure_ascii=False, indent=2)
+        except Exception as exc:
+            print(f"[警告] 清理 api_keys.json 的 pixiv 字段失败: {exc}")
+    leftovers = []
+    for rel in ("app.py", "index.html", "static/app.js"):
+        p = os.path.join(stage, rel)
+        if not os.path.exists(p):
+            continue
+        text = open(p, "r", encoding="utf-8").read()
+        for kw in ("pixiv", "Pixiv", "P站"):
+            if kw in text:
+                leftovers.append((rel, kw))
+    return leftovers
+
+
+def _prepare_stage() -> str:
+    """复制打包所需文件到临时目录，并剔除仅源码版功能（Pixiv）。"""
+    stage = tempfile.mkdtemp(prefix="ig_build_stage_")
+    need_files = ("index.html", "login.html", "face_detection_yunet_2023mar.onnx",
+                  "api_keys.json", "proxy.json")
+    for name in os.listdir(HERE):
+        p = os.path.join(HERE, name)
+        if os.path.isdir(p):
+            if name == "static":
+                shutil.copytree(p, os.path.join(stage, name))
+            continue
+        if name.endswith(".py") or name in need_files:
+            shutil.copy2(p, os.path.join(stage, name))
+    leftovers = _strip_pixiv(stage)
+    if leftovers:
+        print("[警告] 打包副本仍残留 Pixiv 关键字:", leftovers)
+    else:
+        print("[打包] 已剔除仅源码版的 P站（Pixiv）功能（接口/界面/配置/模块）")
+    return stage
 
 # selenium 内部是层层传递导入（selenium.webdriver → chromium → common.service
 # → driver_finder → selenium_manager …），只写 --hidden-import selenium 会漏掉
@@ -149,6 +224,7 @@ def build():
 
     _clean_old()
 
+    stage = _prepare_stage()
     name = target_name()
     cmd = [
         sys.executable, "-m", "PyInstaller",
@@ -157,26 +233,29 @@ def build():
         "--name", name,
         "--distpath", os.path.join(HERE, "dist"),
         "--workpath", os.path.join(HERE, "build"),
-        "--specpath", HERE,
+        "--specpath", stage,
     ]
-    for src, dst in DATAS:
-        s = os.path.join(HERE, src)
-        if os.path.exists(s):
-            cmd += ["--add-data", f"{s}{os.pathsep}{dst}"]
-        else:
-            print(f"[警告] 缺少资源: {src}")
-    for mod in HIDDEN_IMPORTS:
-        cmd += ["--hidden-import", mod]
-    for mod in COLLECT_ALL:
-        cmd += ["--collect-all", mod]
-    for mod in EXCLUDES:
-        cmd += ["--exclude-module", mod]
-    cmd.append(os.path.join(HERE, ENTRY))
+    try:
+        for src, dst in DATAS:
+            s = os.path.join(stage, src)
+            if os.path.exists(s):
+                cmd += ["--add-data", f"{s}{os.pathsep}{dst}"]
+            else:
+                print(f"[警告] 缺少资源: {src}")
+        for mod in HIDDEN_IMPORTS:
+            cmd += ["--hidden-import", mod]
+        for mod in COLLECT_ALL:
+            cmd += ["--collect-all", mod]
+        for mod in EXCLUDES:
+            cmd += ["--exclude-module", mod]
+        cmd.append(os.path.join(stage, ENTRY))
 
-    print("=" * 60)
-    print(f"开始打包（{platform_key()}）：" + " ".join(cmd[:6]) + " ...")
-    print("=" * 60)
-    rc = subprocess.call(cmd, cwd=HERE)
+        print("=" * 60)
+        print(f"开始打包（{platform_key()}）：" + " ".join(cmd[:6]) + " ...")
+        print("=" * 60)
+        rc = subprocess.call(cmd, cwd=stage)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
     if rc != 0:
         print(f"打包失败，退出码 {rc}")
         return rc
