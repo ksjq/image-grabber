@@ -676,9 +676,133 @@ def _pick_best_video_format(formats: list, max_height: int = 0) -> dict | None:
                                      f.get("tbr") or 0))
 
 
+_MAX_VIDEO_DOWNLOAD = 200 * 1024 * 1024  # 单个视频下载上限 200MB
+
+
+def _fmt_mb(n: int) -> str:
+    return f"{n / 1048576:.1f} MB"
+
+
+def _probe_remote_size(sess, url: str, headers: dict):
+    """探测远端视频大小与是否支持 Range。返回 (size_or_0, supports_range)。
+
+    先发 HEAD 看 Content-Length / Accept-Ranges；拿不到再用 Range: bytes=0-0 探针
+    （206 时从 Content-Range 解析总大小）。探测失败不报错，返回 (0, False)。
+    """
+    size = 0
+    supports_range = False
+    try:
+        r = sess.head(url, headers=headers, timeout=(10, 20), allow_redirects=True)
+        if r.status_code < 400:
+            cl = (r.headers.get("Content-Length") or "").strip()
+            if cl.isdigit() and int(cl) > 0:
+                size = int(cl)
+            if "bytes" in (r.headers.get("Accept-Ranges") or "").lower():
+                supports_range = True
+        r.close()
+    except Exception:
+        pass
+    if size and supports_range:
+        return size, True
+    try:
+        h = dict(headers); h["Range"] = "bytes=0-0"
+        r = sess.get(url, headers=h, timeout=(10, 20), stream=True)
+        try:
+            if r.status_code == 206:
+                supports_range = True
+                cr = r.headers.get("Content-Range") or ""
+                if "/" in cr:
+                    total = cr.rsplit("/", 1)[-1].strip()
+                    if total.isdigit() and int(total) > 0:
+                        size = int(total)
+            elif r.status_code == 200 and not size:
+                cl = (r.headers.get("Content-Length") or "").strip()
+                if cl.isdigit():
+                    size = int(cl)
+        finally:
+            r.close()
+    except Exception:
+        pass
+    return size, supports_range
+
+
+def _stream_download(sess, url: str, headers: dict, known_size: int = 0) -> bytes:
+    """单连接顺序下载（带 200MB 大小上限与 300 秒总时长上限）。"""
+    r = sess.get(url, headers=headers, timeout=(10, 60), stream=True)
+    r.raise_for_status()
+    cl = (r.headers.get("Content-Length") or "").strip()
+    if not known_size and cl.isdigit():
+        known_size = int(cl)
+    if known_size and known_size > _MAX_VIDEO_DOWNLOAD:
+        r.close()
+        raise RuntimeError(
+            f"视频大小约 {_fmt_mb(known_size)}，超过 {_MAX_VIDEO_DOWNLOAD // 1048576}MB 上限，无法下载（请换较小的视频或降低画质）")
+    chunks, size = [], 0
+    deadline = time.time() + 300
+    for chunk in r.iter_content(1024 * 64):
+        size += len(chunk)
+        if size > _MAX_VIDEO_DOWNLOAD:
+            r.close()
+            raise RuntimeError(f"视频超过 {_MAX_VIDEO_DOWNLOAD // 1048576}MB 上限，已中止")
+        if time.time() > deadline:
+            r.close()
+            raise RuntimeError("视频下载超时（超过 300 秒），已中止")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _range_download(sess, url: str, headers: dict, total: int, workers: int = 8) -> bytes:
+    """多线程 Range 分段下载后按序合并（仅当 CDN 支持 Range 且总大小已知时使用）。
+
+    参考 YunX-Desktop 的 ChunkDownloader 思路：探测总大小 → 分段（Range）并发下载 →
+    单段失败重试 3 次 → 全部成功后按顺序合并并校验总长度；失败由调用方回退整文件下载。
+    """
+    import concurrent.futures as _cf
+    part = max(1024 * 1024, min(8 * 1024 * 1024, (total + workers - 1) // workers))
+
+    def _fetch(start: int, end: int) -> bytes:
+        h = dict(headers); h["Range"] = f"bytes={start}-{end}"
+        last_exc = None
+        for attempt in range(3):  # 单段最多尝试 3 次（对应 CHUNK_RETRIES=3）
+            try:
+                r = sess.get(url, headers=h, timeout=(10, 60), stream=True)
+                if r.status_code != 206:
+                    r.close()
+                    raise RuntimeError(f"分段下载失败（HTTP {r.status_code}）")
+                buf = bytearray()
+                for chunk in r.iter_content(1024 * 64):
+                    buf.extend(chunk)
+                if len(buf) != (end - start + 1):
+                    raise RuntimeError(f"分段长度不符（{len(buf)} != {end - start + 1}）")
+                return bytes(buf)
+            except Exception as exc:
+                last_exc = exc
+                time.sleep(0.4 * (attempt + 1))
+        raise last_exc or RuntimeError("分段下载失败")
+
+    ranges, s = [], 0
+    while s < total:
+        e = min(total - 1, s + part - 1)
+        ranges.append((s, e))
+        s = e + 1
+    parts = [b""] * len(ranges)
+    with _cf.ThreadPoolExecutor(max_workers=min(workers, len(ranges))) as ex:
+        futs = {ex.submit(_fetch, a, b): i for i, (a, b) in enumerate(ranges)}
+        for fut in _cf.as_completed(futs):
+            parts[futs[fut]] = fut.result()
+    data = b"".join(parts)
+    if len(data) != total:
+        raise RuntimeError(f"合并后大小不符（{len(data)} != {total}）")
+    return data
+
+
 def _download_ytdlp_format(fmt: dict, page_url: str) -> bytes:
     """下载 yt-dlp 解析出的单个视频格式（带来源页 Referer 防盗链）。
 
+    1) 先探测视频大小（yt-dlp 元数据 / HEAD / Range 探针）：超过 200MB 立刻报错并提示实际大小，
+       不再先下载 200MB 才中止；
+    2) 大小已知且 ≤200MB、CDN 支持 Range 时用多线程分段下载后合并（抖音等 CDN 单连接限速时更快）；
+    3) 不支持 Range 或分段失败自动回退单连接顺序下载（仍带大小与总时长上限）。
     国内平台（抖音/快手/B站）直连，避免梯子代理导致 CDN 连接失败。
     """
     import image_scraper as s
@@ -688,18 +812,32 @@ def _download_ytdlp_format(fmt: dict, page_url: str) -> bytes:
     sess = s.make_session(use_proxy=not is_cn)
     headers = {"Referer": page_url, "User-Agent":
                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36"}
-    # yt-dlp 格式自带的 http_headers 优先（某些站点必需）
     if fmt.get("http_headers"):
         headers.update(fmt["http_headers"])
-    r = sess.get(url, headers=headers, timeout=(10, 60), stream=True)
-    r.raise_for_status()
-    chunks, size = [], 0
-    for chunk in r.iter_content(1024 * 64):
-        size += len(chunk)
-        if size > 200 * 1024 * 1024:
-            raise RuntimeError("视频超过 200MB 上限，已中止")
-        chunks.append(chunk)
-    return b"".join(chunks)
+
+    size = 0
+    for k in ("filesize", "filesize_approx"):
+        try:
+            v = int(fmt.get(k) or 0)
+            if v > 0:
+                size = v
+                break
+        except (TypeError, ValueError):
+            pass
+    probe_size, supports_range = _probe_remote_size(sess, url, headers)
+    if probe_size:
+        size = probe_size
+    if size and size > _MAX_VIDEO_DOWNLOAD:
+        raise RuntimeError(
+            f"视频大小约 {_fmt_mb(size)}，超过 {_MAX_VIDEO_DOWNLOAD // 1048576}MB 上限，无法下载（请换较小的视频或降低画质）")
+
+    if supports_range and size >= 4 * 1024 * 1024:
+        for _ in range(2):  # 分段整体最多尝试 2 轮，仍失败则回退整文件单连接下载
+            try:
+                return _range_download(sess, url, headers, size, workers=8)
+            except Exception:
+                time.sleep(0.5)
+    return _stream_download(sess, url, headers, known_size=size)
 
 
 def _video_meta_path(vid: str) -> str:

@@ -217,10 +217,16 @@ def fetch_user_videos(user_url: str, max_items: int = 0,
         deadline = time.time() + timeout
         last_count, stall = 0, 0
         next_batch = batch_size
+        captcha_extended = False
 
         while time.time() < deadline and len(collected) < target:
             if cap.detect_captcha(driver):
-                deadline += 20
+                if not captcha_extended:
+                    deadline += 20
+                    captcha_extended = True
+            elif captcha_extended:
+                cap.clear_captcha()
+                captcha_extended = False
             for item in cap.drain_captured(driver):
                 for photo in extract_items(item.get("data") or {}):
                     p = parse_photo(photo)

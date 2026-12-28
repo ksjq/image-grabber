@@ -7,6 +7,9 @@
 - **清空视频缓存改为服务端后台批量 + 进度条**：`POST /api/video/cache/clear`（走 `/api/progress/<job_id>`），缓存管理页显示进度条与当前文件；删除被运行环境安全策略/占用中断时如实报告「已删 X、剩余 Y」并结束任务
 - 包含 1.4.5 起的全部改动：博主封面墙作品总数/抓取数量 N/自动分批、多视频批量截帧与存封面分批、批量截帧收尾卡 304/305 修复等
 - **P站（Pixiv）按 PID 搜索 / 登录获取 Cookie 仅源码版保留**：`build.py` 打包时从临时副本剔除 `pixiv_api.py`、`login_pixiv.py`、`/api/pixiv/*` 路由、界面「P站搜索」与 `api_keys.json` 的 `pixiv_cookie` 字段，安装包不含该功能
+- **修复抖音验证码误报**：`creator_capture.detect_captcha` 之前把 URL 里的 `verifyFp` 参数、页面里普通的 `class*="slide"`/`*verify*` 元素和泛泛的「验证码」文字都当成验证码，导致没被拦也弹「需要完成验证码」且不断延长等待；现在只认独立验证域名/验证路径，或**可见的**验证码/滑块组件与明确的滑块提示文案；同一段验证码只延长一次等待，验证解除即清除提示；`captcha_state` 不再重置起始时间（「已等待 N 秒」真实递增）
+- **抖音/快手等视频下载优化**：先探测视频大小（yt-dlp 元数据 / HEAD / Range 探针），超过 200MB 立即报错并提示实际大小（不再先下 200MB 才中止、也不再空等）；大小 ≤200MB 且 CDN 支持 Range 时参考 YunX-Desktop 的 ChunkDownloader 思路改为 **8 线程 Range 分段并发下载**（单段失败重试 3 次，分段整体最多 2 轮）后按序合并并校验总长度，不支持 Range 或分段失败自动回退整文件单连接下载（仍带 200MB / 300 秒上限）
+- **打包隐私加固**：`build.py` 与 `make_release.py` 打包时强制把 `api_keys.json` / `proxy.json` 的非空值全部清空（并去掉 pixiv 字段），即使本机源码版填了真实 cookie/代理也不会进安装包/zip
 
 ## [1.4.5] - 2026-12-27
 

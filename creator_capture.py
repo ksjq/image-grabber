@@ -129,30 +129,46 @@ def drain_captured(driver) -> list:
 
 
 def detect_captcha(driver) -> bool:
-    """检测当前页面是否出现验证码/滑块（抖音/快手）。
+    """检测当前页面是否真的被验证码/滑块拦住（抖音/快手）。
 
-    返回 True 表示需要用户手动处理。检测到时会同步置位 captcha_state 供前端提示。
+    只认「真正的验证页」或「可见的验证码组件 / 明确的滑块提示」，
+    避免误报（例如 URL 查询参数带 verifyFp、页面普通轮播 class 含 slide、
+    登录弹窗里出现“验证码登录”等文案）。返回 True 时会置位 captcha_state。
     """
     try:
-        # URL 特征：verify / captcha / 安全验证
-        url = (driver.current_url or "").lower()
-        if any(k in url for k in ("verify", "captcha", "security", "passport")):
+        from urllib.parse import urlparse
+        raw_url = driver.current_url or ""
+        u = urlparse(raw_url.lower())
+        host = u.hostname or ""
+        path = u.path or ""
+        # 1) 独立验证域名（verify.xxx / captcha.xxx）或路径明确是验证页；忽略 query（verifyFp 等参数不算）
+        if host.startswith(("verify.", "captcha.")) or "/verify" in path or "/captcha" in path:
             _report("浏览器跳转到了验证页面")
             return True
-        # DOM 特征：滑块/验证码容器 + 页面文字
+        # 2) DOM：只认「可见的」验证码/滑块组件，或非常明确的滑块提示文案
         found = driver.execute_script("""
           try {
-            var t = (document.body && document.body.innerText || '').slice(0, 600);
-            if (/滑动验证|安全验证|请完成验证|滑块验证|验证码|captcha|verify/i.test(t)) return 'text';
-            var els = document.querySelectorAll(
-              '[class*="captcha"],[class*="verify"],[id*="captcha"],[id*="verify"],' +
-              '[class*="slide"],[class*="geetest"],.nc_wrapper');
-            if (els.length) return 'element';
-          } catch(e) {}
+            function visible(el) {
+              if (!el) return false;
+              const r = el.getBoundingClientRect();
+              if (r.width < 40 || r.height < 24) return false;
+              const s = window.getComputedStyle(el);
+              return s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity || 1) > 0.05;
+            }
+            const sel = '[class*="captcha"],[id*="captcha"],[class*="geetest"],[id*="geetest"],' +
+              '.nc_wrapper,.nc-container,[class*="verify-wrap"],[class*="verifybox"],' +
+              '[class*="verify-bar"],[class*="verify-slider"],[class*="verify_"],' +
+              '[id*="verify-bar"],[id*="verify-slider"],[class*="slide-verify"]';
+            for (const el of document.querySelectorAll(sel)) {
+              if (visible(el)) return 'element';
+            }
+            const t = ((document.body && document.body.innerText) || '').slice(0, 1500);
+            if (/拖动滑块|按住滑块|滑动完成验证|请完成下列验证|请完成安全验证|请完成滑块|安全验证中心|请完成验证后继续/i.test(t)) return 'text';
+          } catch (e) {}
           return '';
         """)
         if found:
-            _report("检测到验证码控件")
+            _report("检测到验证码控件" if found == 'element' else "检测到滑块验证提示")
             return True
     except Exception:
         pass

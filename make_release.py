@@ -160,15 +160,25 @@ INSTALLER_BUILD_CMD = (
 )
 
 
-def _clean_api_keys_for_package(path: str) -> bytes:
-    """打包进 zip 的 api_keys 模板剔除仅源码版的 pixiv 字段（P站不随安装包发布）。"""
+def _clean_config_for_package(path: str, drop_pixiv: bool = False) -> bytes:
+    """打包进 zip 的配置模板：去掉 pixiv 字段（仅源码版），并把所有非空值清空。
+
+    这样即使打包前本机 api_keys.json / proxy.json 填了真实 cookie、key 或代理地址，
+    发布包里也只会是空模板。
+    """
     try:
         import json
         with open(path, "r", encoding="utf-8") as fh:
             cfg = json.load(fh)
-        for k in list(cfg.keys()):
-            if k == "pixiv_cookie" or k.startswith("_pixiv"):
-                cfg.pop(k, None)
+        if not isinstance(cfg, dict):
+            raise ValueError("not dict")
+        if drop_pixiv:
+            for k in list(cfg.keys()):
+                if k == "pixiv_cookie" or k.startswith("_pixiv"):
+                    cfg.pop(k, None)
+        for k, v in list(cfg.items()):
+            if not str(k).startswith("_") and isinstance(v, str) and v.strip():
+                cfg[k] = ""
         return (json.dumps(cfg, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     except Exception:
         with open(path, "rb") as fh:
@@ -205,8 +215,8 @@ def build_windows(ver):
             p = os.path.join(HERE, f)
             if not os.path.exists(p):
                 continue
-            if f == "api_keys.json":
-                z.writestr(f, _clean_api_keys_for_package(p))
+            if f in ("api_keys.json", "proxy.json"):
+                z.writestr(f, _clean_config_for_package(p, drop_pixiv=(f == "api_keys.json")))
             else:
                 z.write(p, f)
     return path

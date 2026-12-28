@@ -215,11 +215,17 @@ def fetch_user_videos(user_url: str, max_items: int = 0,
         last_count = 0
         stall = 0
         next_batch = batch_size
+        captcha_extended = False
 
         while time.time() < deadline and len(collected) < target:
-            # 验证码检测：出现则提示用户去浏览器处理，延长等待
+            # 验证码检测：真的被拦住才提示；同一段验证码只额外延长一次等待，避免无限续命
             if cap.detect_captcha(driver):
-                deadline += 20  # 给用户时间完成，循环继续
+                if not captcha_extended:
+                    deadline += 20
+                    captcha_extended = True
+            elif captcha_extended:
+                cap.clear_captcha()
+                captcha_extended = False
             # 读取 JS 钩子捕获的响应
             for item in cap.drain_captured(driver):
                 data = item.get("data") or {}

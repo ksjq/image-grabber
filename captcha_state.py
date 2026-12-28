@@ -16,12 +16,17 @@ _state = {
 
 
 def raise_captcha(platform: str, reason: str = ""):
-    """采集器调用：报告需要验证码。"""
+    """采集器调用：报告需要验证码。
+
+    已经处于「需要验证码」状态时保留最初的起始时间（不重置），这样前端
+    「已等待 N 秒」才会真实递增；只更新原因/平台。
+    """
     with _lock:
+        if not _state["needed"]:
+            _state["since"] = time.time()
         _state["needed"] = True
         _state["platform"] = platform
         _state["reason"] = reason or "请在打开的浏览器中完成滑块/短信验证码，完成后程序会自动继续。"
-        _state["since"] = time.time()
 
 
 def clear_captcha():

@@ -80,20 +80,29 @@ def _strip_pixiv(stage: str):
         text = text.replace("例如 pixiv.net / artstation.com", "例如 bilibili.com / artstation.com")
         with open(p, "w", encoding="utf-8") as fh:
             fh.write(text)
-    # api_keys 模板去掉 pixiv_cookie 字段
-    p = os.path.join(stage, "api_keys.json")
-    if os.path.exists(p):
+    # api_keys.json / proxy.json 一律只留空模板：去掉 pixiv 字段，并把任何非空值清空，
+    # 避免本机真实 cookie / key / 代理地址被打进安装包
+    import json as _json
+    for fname in ("api_keys.json", "proxy.json"):
+        p = os.path.join(stage, fname)
+        if not os.path.exists(p):
+            continue
         try:
-            import json as _json
             with open(p, "r", encoding="utf-8") as fh:
                 cfg = _json.load(fh)
-            for k in list(cfg.keys()):
-                if k == "pixiv_cookie" or k.startswith("_pixiv"):
-                    cfg.pop(k, None)
+            if not isinstance(cfg, dict):
+                continue
+            if fname == "api_keys.json":
+                for k in list(cfg.keys()):
+                    if k == "pixiv_cookie" or k.startswith("_pixiv"):
+                        cfg.pop(k, None)
+            for k, v in list(cfg.items()):
+                if not str(k).startswith("_") and isinstance(v, str) and v.strip():
+                    cfg[k] = ""
             with open(p, "w", encoding="utf-8") as fh:
                 _json.dump(cfg, fh, ensure_ascii=False, indent=2)
         except Exception as exc:
-            print(f"[警告] 清理 api_keys.json 的 pixiv 字段失败: {exc}")
+            print(f"[警告] 清理 {fname} 失败: {exc}")
     leftovers = []
     for rel in ("app.py", "index.html", "static/app.js"):
         p = os.path.join(stage, rel)

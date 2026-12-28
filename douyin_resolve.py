@@ -123,10 +123,16 @@ def resolve_douyin_id(douyin_id: str, timeout: int = 45) -> str | None:
                 """, inp, did)
         deadline = time.time() + timeout
         best = None
+        captcha_extended = False
         while time.time() < deadline:
-            # 验证码检测：提示用户去浏览器完成，延长等待
+            # 验证码检测：提示用户去浏览器完成；同一段验证码只延长一次等待
             if cap.detect_captcha(driver):
-                deadline += 30
+                if not captcha_extended:
+                    deadline += 30
+                    captcha_extended = True
+            elif captcha_extended:
+                cap.clear_captcha()
+                captcha_extended = False
             for item in cap.drain_captured(driver):
                 url = item.get("url", "")
                 if "search/sug" not in url:
