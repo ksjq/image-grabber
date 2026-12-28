@@ -5,5 +5,7 @@
   "gelbooru": "",
   "wallhaven": "",
   "_bilibili_cookie说明": "B站高画质需要登录 Cookie。可在界面点「登录」生成，或填 IMG_BILIBILI_COOKIE 环境变量。不要把 cookie 提交到公开仓库。",
-  "bilibili_cookie": ""
+  "bilibili_cookie": "",
+  "_pixiv_cookie说明": "Pixiv 登录 Cookie（PHPSESSID），仅源码版「P站搜索」使用；R-18 / 仅登录可见作品需要。可在界面点「Pixiv Cookie」填写，不要提交到公开仓库。",
+  "pixiv_cookie": ""
 }

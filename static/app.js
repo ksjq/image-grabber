@@ -41,7 +41,7 @@ function switchView(v) {
   state.view = v;
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === v));
   $$('.view').forEach(s => s.classList.toggle('hidden', s.id !== 'view-' + v));
-  const titles = { dashboard:'概览', tasks:'抓取任务', images:'图片库', video:'视频截帧', runs:'执行日志' };
+  const titles = { dashboard:'概览', tasks:'抓取任务', images:'图片库', pixiv:'P站搜索', video:'视频截帧', runs:'执行日志' };
   $('#viewTitle').textContent = titles[v];
   loadView();
 }
@@ -49,8 +49,113 @@ function loadView() {
   if (state.view === 'dashboard') loadDashboard();
   else if (state.view === 'tasks') loadTasks();
   else if (state.view === 'images') loadImages();
+  else if (state.view === 'pixiv') loadPixivView();
   else if (state.view === 'video') loadVideoView();
   else if (state.view === 'runs') loadRuns();
+}
+
+// ---------- P站 PID 搜索（源码版独立搜索口） ----------
+const pixivState = { results: [] };
+
+async function loadPixivView() {
+  try {
+    const s = await api('/api/pixiv/status');
+    const bits = [];
+    bits.push(s.proxy ? '代理 ✓' : '代理未配置（海外站点需在 proxy.json 配置代理）');
+    bits.push(s.cookie ? 'Pixiv Cookie ✓' : 'Pixiv Cookie 未填（R-18 需要）');
+    $('#pixivHint').textContent = '状态：' + bits.join(' · ') +
+      '。支持作品 PID / 链接（多个用空格或逗号分隔），保存到图库时按 SHA256 去重。';
+  } catch (e) {}
+  if (!pixivState.results.length) {
+    $('#pixivResults').innerHTML = '';
+    $('#pixivEmpty').classList.remove('hidden');
+  }
+}
+
+async function searchPixiv() {
+  const raw = ($('#pixivInput').value || '').trim();
+  if (!raw) return toast('请输入 Pixiv 作品 PID 或作品链接');
+  const btn = $('#pixivSearchBtn');
+  btn.disabled = true; btn.textContent = '搜索中…';
+  $('#pixivEmpty').classList.add('hidden');
+  $('#pixivResults').innerHTML = '<div class="muted" style="padding:8px">正在查询 Pixiv…</div>';
+  try {
+    const d = await api('/api/pixiv/search', jsonOpts('POST', { pid: raw }));
+    pixivState.results = d.results || [];
+    renderPixivResults();
+    const ok = pixivState.results.filter(r => r.ok).length;
+    toast(`搜索完成：${ok}/${pixivState.results.length} 个作品`);
+  } catch (e) {
+    $('#pixivResults').innerHTML = '<div class="muted" style="padding:8px">搜索失败</div>';
+  }
+  btn.disabled = false; btn.textContent = '搜索';
+}
+
+function renderPixivResults() {
+  const box = $('#pixivResults');
+  if (!pixivState.results.length) {
+    box.innerHTML = '';
+    $('#pixivEmpty').classList.remove('hidden');
+    return;
+  }
+  box.innerHTML = pixivState.results.map((r, idx) => {
+    if (!r.ok) {
+      return `<div class="img-card" style="cursor:default;padding:12px">
+        <div style="font-weight:600;margin-bottom:6px">PID ${esc(r.pid)}</div>
+        <div style="color:#c00;font-size:12px;white-space:normal">${esc(r.error || '查询失败')}</div>
+      </div>`;
+    }
+    const i = r.info || {};
+    const tags = (i.tags || []).slice(0, 6).map(t => '#' + esc(t)).join(' ');
+    const pages = (i.pages || []).length || i.page_count || 1;
+    const note = i.ugoira_note ? `<div class="cap-main" style="font-size:11px;color:#b45309">${esc(i.ugoira_note)}</div>` : '';
+    return `<div class="img-card" style="cursor:default">
+      <img src="/api/pixiv/image/${encodeURIComponent(r.pid)}/0" alt="PID ${esc(r.pid)}" loading="lazy"
+           onerror="this.style.opacity=.3;this.alt='预览加载失败（检查代理/Cookie）'">
+      <div class="cap" style="flex-direction:column;align-items:stretch;gap:4px;white-space:normal">
+        <div class="cap-main" style="font-weight:600" title="${esc(i.title)}">${esc(i.title || ('PID ' + r.pid))}</div>
+        <div class="cap-main">${esc(i.author || '未知作者')} · ${esc(i.type_name || '插画')} · ${pages} 页${i.x_restrict ? ' · R-18' : ''}</div>
+        <div class="cap-main" style="font-size:11px">${tags || '无标签'}</div>
+        ${note}
+        <div style="display:flex;gap:6px;margin-top:4px;align-items:center">
+          <button class="btn primary" style="padding:3px 10px;font-size:11px" onclick="savePixiv(${idx})">保存全部 ${pages} 页</button>
+          <a class="btn ghost" style="padding:3px 10px;font-size:11px;text-decoration:none" href="${esc(i.page_url)}" target="_blank" rel="noopener">作品页</a>
+        </div>
+        <div class="muted" id="pixivSaveMsg${idx}" style="font-size:11px"></div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function savePixiv(idx) {
+  const r = pixivState.results[idx];
+  if (!r || !r.ok) return;
+  const pid = r.pid;
+  const msg = $('#pixivSaveMsg' + idx);
+  if (msg) msg.textContent = '正在下载并保存…';
+  const quality = $('#pixivQuality').value || 'original';
+  try {
+    const d = await api('/api/pixiv/save', jsonOpts('POST', { pid, quality }));
+    let t = `已保存 ${d.saved} 页`;
+    if (d.skipped) t += `，跳过重复 ${d.skipped} 页`;
+    if (d.failed && d.failed.length) t += `，失败 ${d.failed.length} 页`;
+    if (msg) msg.textContent = t + (d.ugoira_note ? '（' + d.ugoira_note + '）' : '');
+    toast(`PID ${pid}：${t}`);
+  } catch (e) {
+    if (msg) msg.textContent = '保存失败：' + (e.message || '');
+  }
+}
+
+async function editPixivCookie() {
+  let cur = {};
+  try { cur = await api('/api/pixiv/status'); } catch (e) {}
+  const v = prompt('粘贴 Pixiv Cookie（如 PHPSESSID=xxxx，留空并确定 = 清除）：', '');
+  if (v === null) return;
+  try {
+    const d = await api('/api/pixiv/cookie', jsonOpts('POST', { cookie: v }));
+    toast(v.trim() ? 'Pixiv Cookie 已保存' : 'Pixiv Cookie 已清除');
+    loadPixivView();
+  } catch (e) {}
 }
 
 // ---------- 概览 ----------
@@ -1356,6 +1461,11 @@ $('#browserBannerExit').addEventListener('click', async () => {
     document.body.innerHTML = '<div style="padding:40px;text-align:center;color:#666">程序已退出，可以关闭本页面了。</div>';
   } catch (e) { toast('退出失败'); }
 });
+
+// ---------- P站 PID 搜索事件 ----------
+$('#pixivSearchBtn').addEventListener('click', searchPixiv);
+$('#pixivCookieBtn').addEventListener('click', editPixivCookie);
+$('#pixivInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchPixiv(); });
 
 // ---------- 启动 ----------
 loadFilters();

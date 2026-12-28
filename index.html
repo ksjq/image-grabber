@@ -23,6 +23,7 @@
         <button class="nav-item active" data-view="dashboard"><span class="ni">◫</span>概览</button>
         <button class="nav-item" data-view="tasks"><span class="ni">≡</span>抓取任务</button>
         <button class="nav-item" data-view="images"><span class="ni">▤</span>图片库</button>
+        <button class="nav-item" data-view="pixiv"><span class="ni">✦</span>P站搜索</button>
         <button class="nav-item" data-view="video"><span class="ni">▷</span>视频截帧</button>
         <button class="nav-item" data-view="runs"><span class="ni">◷</span>执行日志</button>
       </nav>
@@ -123,6 +124,28 @@
           </div>
           <div class="image-grid" id="imageGrid"></div>
           <div class="empty hidden" id="imgEmpty">暂无图片，去「抓取任务」执行一次抓取吧。</div>
+        </section>
+
+        <!-- P站 PID 搜索（源码版独立搜索口） -->
+        <section class="view hidden" id="view-pixiv">
+          <div class="panel">
+            <div class="panel-head">
+              <h3>Pixiv 按 PID 搜索</h3>
+              <span class="muted" style="font-size:12px">独立搜索口 · 支持作品 PID / 作品链接，多个用空格或逗号分隔</span>
+            </div>
+            <div class="toolbar" style="margin:8px 0">
+              <input class="input" id="pixivInput" placeholder="输入 PID 或链接，如 12345678 或 https://www.pixiv.net/artworks/12345678" style="flex:1;min-width:260px">
+              <select class="input" id="pixivQuality" title="保存画质">
+                <option value="original">原图</option>
+                <option value="regular">标准 regular</option>
+              </select>
+              <button class="btn primary" id="pixivSearchBtn">搜索</button>
+              <button class="btn ghost" id="pixivCookieBtn" title="填写 PHPSESSID 以访问 R-18 / 仅登录可见作品">Pixiv Cookie</button>
+            </div>
+            <div class="hint" id="pixivHint">Pixiv 在海外：请确认 <code>proxy.json</code> / <code>IMG_PROXY</code> 已配置代理（与 YouTube 相同）；R-18 或仅登录可见作品需填 Pixiv Cookie（PHPSESSID）。搜索结果可单张/多页保存到图库，按 SHA256 去重。</div>
+            <div class="image-grid" id="pixivResults"></div>
+            <div class="empty hidden" id="pixivEmpty">输入作品 PID 后点「搜索」，结果会显示在这里。</div>
+          </div>
         </section>
 
         <!-- 视频截帧 -->
@@ -587,6 +610,6 @@
     </div>
   </div>
   <div class="toast" id="toast"></div>
-  <script src="/static/app.js?v=1.3.11"></script>
+  <script src="/static/app.js?v=1.3.12"></script>
 </body>
 </html>

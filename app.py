@@ -1748,6 +1748,135 @@ def video_delete(vid: str):
     return jsonify({"ok": True})
 
 
+# ---------------------------------------------------------------- P站按 PID 搜索（源码版独立搜索口）
+# 仅在源码版提供，不并入原有抓取任务/图源；依赖 pixiv_api.py（延迟导入，打包版不主动加载）。
+
+@app.route("/api/pixiv/status")
+def api_pixiv_status():
+    """Pixiv 接入状态：是否已配置代理、是否已填 Cookie。"""
+    import pixiv_api
+    return jsonify(pixiv_api.status())
+
+
+@app.route("/api/pixiv/cookie", methods=["POST"])
+def api_pixiv_cookie():
+    """保存/清除 Pixiv Cookie（PHPSESSID），写 api_keys.json 的 pixiv_cookie。"""
+    import pixiv_api
+    d = request.get_json(force=True) or {}
+    return jsonify(pixiv_api.set_cookie(d.get("cookie", "")))
+
+
+@app.route("/api/pixiv/search", methods=["POST"])
+def api_pixiv_search():
+    """按作品 PID 查询（支持多个 PID/链接，最多 20 个），返回作品信息与每页地址。"""
+    import pixiv_api
+    d = request.get_json(force=True) or {}
+    raw = str(d.get("pid", "") or "")
+    pids = pixiv_api.extract_pids(raw)[:20]
+    if not pids:
+        return jsonify({"error": "请输入 Pixiv 作品 PID（如 12345678）或作品链接"}), 400
+    results = []
+    for pid in pids:
+        try:
+            results.append({"pid": pid, "ok": True, "info": pixiv_api.illust_info(pid)})
+        except Exception as exc:
+            results.append({"pid": pid, "ok": False, "error": str(exc)[:200]})
+    return jsonify({"results": results})
+
+
+@app.route("/api/pixiv/image/<pid>/<int:page>")
+def api_pixiv_image(pid: str, page: int):
+    """预览图代理（浏览器无法直连 i.pximg.net，由后端带 Referer 取回）。"""
+    import pixiv_api
+    if not pid.isdigit():
+        return jsonify({"error": "PID 无效"}), 400
+    try:
+        raw, ctype = pixiv_api.preview_bytes(pid, page)
+        resp = app.response_class(raw, mimetype=ctype or "image/jpeg")
+        resp.headers["Cache-Control"] = "private, max-age=600"
+        return resp
+    except Exception as exc:
+        return jsonify({"error": str(exc)[:160]}), 502
+
+
+@app.route("/api/pixiv/save", methods=["POST"])
+def api_pixiv_save():
+    """把指定 PID 的作品页保存到图库（原图/regular 可选，SHA256 去重）。"""
+    import hashlib as _hl
+    import io as _io
+    from PIL import Image
+    import pixiv_api
+
+    d = request.get_json(force=True) or {}
+    pid = str(d.get("pid", "") or "").strip()
+    if not pid.isdigit():
+        return jsonify({"error": "PID 无效"}), 400
+    quality = "regular" if str(d.get("quality", "original")) == "regular" else "original"
+    try:
+        info = pixiv_api.illust_info(pid)
+    except Exception as exc:
+        return jsonify({"error": str(exc)[:200]}), 502
+    pages = info.get("pages") or []
+    if not pages:
+        return jsonify({"error": "该作品没有可保存的图片页"}), 400
+
+    sel = d.get("pages")
+    idxs = list(range(len(pages)))
+    if isinstance(sel, list) and sel:
+        try:
+            idxs = sorted({int(x) for x in sel if 0 <= int(x) < len(pages)})
+        except (TypeError, ValueError):
+            idxs = list(range(len(pages)))
+
+    folder = f"pixiv_{pid}"
+    out_dir = os.path.join(GALLERY_ROOT, folder)
+    os.makedirs(out_dir, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH)
+    known = {r[0] for r in conn.execute("SELECT sha256 FROM images WHERE sha256!=''")}
+    saved, skipped, failed = [], [], []
+    ext_map = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "GIF": ".gif", "BMP": ".bmp"}
+    try:
+        for i in idxs:
+            try:
+                url = pixiv_api.page_image_url(pid, i, quality)
+                raw = pixiv_api.fetch_bytes(url)
+                img = Image.open(_io.BytesIO(raw))
+                fmt = (img.format or "JPEG").upper()
+                w, h = img.size
+                digest = _hl.sha256(raw).hexdigest()
+                if digest in known:
+                    skipped.append(i)
+                    continue
+                fname = f"{pid}_p{i + 1}{ext_map.get(fmt, '.jpg')}"
+                rel = f"{folder}/{fname}"
+                with open(os.path.join(out_dir, fname), "wb") as fh:
+                    fh.write(raw)
+                try:
+                    import video_frames as vf
+                    comp, suspect = vf.classify_and_flags(raw, f"{info.get('title', '')} p{i + 1}")
+                except Exception:
+                    comp, suspect = "", 0
+                with _db_lock:
+                    conn.execute(
+                        """INSERT OR IGNORE INTO images (task_id,author,file,rel_path,image_url,source_page,
+                           width,height,bytes,sha256,composition,suspect,created_at)
+                           VALUES (NULL,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (info.get("author", ""), fname, rel, url, info.get("page_url", ""),
+                         w, h, len(raw), digest, comp, suspect, now()))
+                    conn.commit()
+                known.add(digest)
+                saved.append(i)
+            except Exception as exc:
+                failed.append({"page": i, "error": str(exc)[:100]})
+    finally:
+        conn.close()
+
+    return jsonify({"ok": True, "pid": pid, "title": info.get("title", ""),
+                    "author": info.get("author", ""), "page_url": info.get("page_url", ""),
+                    "total": len(idxs), "saved": len(saved), "skipped": len(skipped),
+                    "failed": failed, "ugoira_note": info.get("ugoira_note", "")})
+
+
 # ---------------------------------------------------------------- 统计
 
 @app.route("/api/update/check")
