@@ -710,13 +710,29 @@ def _video_file_path(vid: str) -> str:
     return os.path.join(VIDEO_CACHE, vid + ".mp4")
 
 
+def _safe_unlink(path: str) -> str:
+    """删除单个文件，返回 ok / missing / failed / blocked。
+
+    某些运行环境的安全策略会用 SystemExit 等 BaseException 中断删除；
+    这里捕获后返回 blocked，避免任务线程静默退出、进度永远停在 running。
+    """
+    try:
+        os.remove(path)
+        return "ok"
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "failed"
+    except BaseException:
+        return "blocked"
+
+
 def _drop_video_cache(vid: str) -> int:
     """删除单个视频的缓存（mp4 + 元数据），返回删除的文件数；失败静默，不阻塞批量任务。"""
     n = 0
     for p in (_video_file_path(vid), _video_meta_path(vid)):
         try:
-            if os.path.exists(p):
-                os.remove(p)
+            if os.path.exists(p) and _safe_unlink(p) == "ok":
                 n += 1
         except OSError:
             pass
@@ -1843,13 +1859,90 @@ def api_job_state(job_id: str):
 @app.route("/api/video/<vid>", methods=["DELETE"])
 def video_delete(vid: str):
     """删除缓存的视频（不影响已入库的图片）。"""
+    blocked = False
     for p in (_video_file_path(vid), _video_meta_path(vid)):
         try:
             if os.path.exists(p):
-                os.remove(p)
+                res = _safe_unlink(p)
+                if res == "blocked":
+                    blocked = True
+                elif res == "failed":
+                    blocked = True
         except OSError:
             pass
+    if blocked:
+        return jsonify({"error": "删除被当前运行环境的安全策略拦截（或文件被占用），请关闭正在播放的视频后重试"}), 409
     return jsonify({"ok": True})
+
+
+@app.route("/api/video/cache/clear", methods=["POST"])
+def video_cache_clear():
+    """清空视频缓存（后台任务 + 进度；不影响已入库图片）。
+
+    由服务端一次性删除 `_video_cache/` 下的 *.mp4 与 *.json，
+    避免前端逐个发 DELETE 请求在文件多时又慢又像卡死。
+    """
+    job_id = uuid.uuid4().hex[:12]
+    progress_update(job_id, type="cache_clear", total=0, done=0, phase="准备中",
+                    detail="正在扫描缓存目录…", status="running", started_at=now())
+
+    def _run():
+        try:
+            files = []
+            try:
+                names = os.listdir(VIDEO_CACHE)
+            except OSError:
+                names = []
+            for name in names:
+                if not (name.endswith(".mp4") or name.endswith(".json")):
+                    continue
+                p = os.path.join(VIDEO_CACHE, name)
+                try:
+                    if os.path.isfile(p):
+                        files.append(p)
+                except OSError:
+                    pass
+            total = len(files)
+            progress_update(job_id, total=total, done=0, phase="清空缓存",
+                            detail=f"共 {total} 个缓存文件，开始删除…")
+            deleted, failed, processed = 0, [], 0
+            blocked = False
+            for i, p in enumerate(files, 1):
+                res = _safe_unlink(p)
+                processed = i
+                if res == "ok":
+                    deleted += 1
+                elif res in ("failed", "blocked"):
+                    failed.append(os.path.basename(p))
+                if res == "blocked":
+                    # 运行环境的安全策略中断了批量删除（如沙箱/安全软件限制单次删除数量）：
+                    # 立刻停止并如实报告，不要让线程静默退出、进度永远停在 running。
+                    blocked = True
+                    break
+                if i % 5 == 0 or i == total:
+                    progress_update(job_id, done=i, phase="清空缓存",
+                                    detail=f"({i}/{total}) {os.path.basename(p)}")
+            remaining = max(0, total - processed)
+            if blocked:
+                detail = (f"已删除 {deleted} 个，剩余 {remaining} 个未删："
+                          "当前运行环境的安全策略限制了批量删除。"
+                          "请在终端/双击启动脚本自行启动服务后再点「清空缓存」，或稍后重试。")
+                phase = "已中断"
+            else:
+                detail = (f"已删除 {deleted} 个缓存文件"
+                          + (f"，{len(failed)} 个失败（可能被占用，关闭正在播放的视频后重试）" if failed else ""))
+                phase = "完成"
+            progress_update(
+                job_id, done=processed, total=total, phase=phase, detail=detail,
+                status="done", finished_at=now(),
+                result={"total": total, "deleted": deleted, "failed": failed,
+                        "blocked": blocked, "remaining": remaining})
+        except BaseException as exc:
+            progress_update(job_id, status="error", phase="失败",
+                            detail=f"{type(exc).__name__}: {str(exc)[:120]}", finished_at=now())
+
+    threading.Thread(target=_run, daemon=True).start()
+    return jsonify({"ok": True, "job_id": job_id})
 
 
 # ---------------------------------------------------------------- P站按 PID 搜索（源码版独立搜索口）

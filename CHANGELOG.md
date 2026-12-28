@@ -12,6 +12,7 @@
 - **修复批量截帧收尾卡在 304/305**：每个视频处理完就更新进度并立即释放该视频缓存，完成状态在兜底清理前写出；数据库写锁等待加 30 秒超时；视频下载总时长上限 300 秒（避免单个视频/收尾清理卡死整个批量任务）
 - **P站（Pixiv）按 PID 搜索（独立搜索口，仅源码版，未打进 v1.4.5 发布包）**：侧栏新增「P站搜索」，支持 PID / 作品链接（多个用空格或逗号分隔）；后端 `pixiv_api.py` 走 Pixiv 网页 ajax 接口（`/ajax/illust/{pid}`、`/ajax/illust/{pid}/pages`），图片下载带 `Referer: https://www.pixiv.net/`，支持原图 / regular 画质、SHA256 去重、可选 Pixiv Cookie（PHPSESSID，R-18 需要）；海外站点走 `proxy.json` / `IMG_PROXY`
 - **Pixiv 登录自动获取 Cookie**：新增 `login_pixiv.py`（`python login_pixiv.py [--proxy URL]`）——打开 Chromium 系浏览器临时窗口，登录后自动检测并校验 `PHPSESSID`（登录后格式 `数字_随机串` + 同源 `/ajax/my_profile` 校验），写入 `api_keys.json` 的 `pixiv_cookie`；「P站搜索」页新增「自动登录获取 Cookie」按钮（`/api/pixiv/login` 后台执行 + 状态轮询）
+- **清空缓存改为后台任务 + 进度条**：新增 `POST /api/video/cache/clear`（服务端一次清空 `_video_cache/` 的 mp4/json，后台线程写进度，走 `/api/progress/<job_id>`），缓存管理页清空时显示进度条与当前文件，结束显示删除/失败数量；不再由前端逐个发 DELETE（缓存文件多时又慢又像卡死）；删除被运行环境安全策略/占用中断时如实报告「已删 X、剩余 Y」并结束任务（不再让进度永远停在 running）
 - **前端访问密码（可选，可设生效范围）**：`web_auth.py` + `login.html` + `set_password.py`；生效范围 `gallery`（默认，仅保护图片库：`/media/*` 与 `/api/images/*`，作者筛选 `/api/images/authors` 除外）或 `all`（整个前端）；密码以 PBKDF2-HMAC-SHA256 加盐哈希存 `api_keys.json` 的 `web_password`，登录用 HMAC 签名 HttpOnly Cookie（`ig_auth`，7 天）；顶栏「🔑 设置密码 / 🔐 密码·仅图片库」弹窗可设密码、改范围、清除、锁定；仅图片库范围下未解锁时进入图片库显示内嵌解锁面板，其余页面可正常用；未设置密码时行为不变
 
 ## [1.4.4] - 2026-12-24

@@ -1096,8 +1096,36 @@ $('#cacheRefreshBtn').addEventListener('click', loadCacheList);
 $('#cacheClearBtn').addEventListener('click', async () => {
   const list = await api('/api/video/list');
   if (!list.length || !confirm(`确认清空全部 ${list.length} 个视频缓存？已入库图片不受影响。`)) return;
-  for (const v of list) await api('/api/video/' + v.vid, {method:'DELETE'});
-  toast('缓存已清空'); loadCacheList(); loadVideoView();
+  const btn = $('#cacheClearBtn');
+  const box = $('#cacheProgress');
+  btn.disabled = true;
+  box.classList.remove('hidden');
+  box.innerHTML = progressHTML(0, list.length, '正在启动清空缓存…');
+  try {
+    const started = await api('/api/video/cache/clear', jsonOpts('POST', {}));
+    const jid = started.job_id;
+    const d = await pollJob(jid, (p) => {
+      box.innerHTML = progressHTML(p.done || 0, p.total || list.length,
+        `${p.phase || '清空缓存'} · ${p.detail || ''}`);
+    });
+    const r = d || {};
+    const failN = (r.failed && r.failed.length) || 0;
+    if (r.blocked) {
+      box.innerHTML = progressHTML(r.total || 0, r.total || 0,
+        `已中断 · 已删除 ${r.deleted || 0} 个，剩余 ${r.remaining || 0} 个未删（当前运行环境的安全策略限制了批量删除，请在终端/双击启动脚本自行启动服务后再点「清空缓存」）`);
+      toast(`已删除 ${r.deleted || 0} 个，剩余 ${r.remaining || 0} 个被环境安全策略拦截`);
+    } else {
+      box.innerHTML = progressHTML(r.total || 0, r.total || 0,
+        `完成 · 已删除 ${r.deleted || 0} 个缓存文件` + (failN ? `，${failN} 个失败（可能被占用）` : ''));
+      toast(`缓存已清空：删除 ${r.deleted || 0} 个文件` + (failN ? `，${failN} 个失败` : ''));
+    }
+    setTimeout(() => box.classList.add('hidden'), 6000);
+  } catch (e) {
+    box.innerHTML = `<div class="muted" style="color:#c00">清空失败：${esc(e.message || 'error')}</div>`;
+  }
+  btn.disabled = false;
+  loadCacheList();
+  loadVideoView();
 });
 
 function fmtTime(s) {
