@@ -690,7 +690,7 @@ $('#blInput').addEventListener('keydown', e => { if (e.key === 'Enter') addBlack
 $('#blRescanBtn').addEventListener('click', rescanBlacklist);
 
 // ---------- 视频截帧工作台 ----------
-const videoState = { vid: '', meta: null, pending: [], nextId: 1 };
+const videoState = { vid: '', meta: null, pending: [], nextId: 1, batchBusy: false, batchJob: '' };
 const creatorState = { videos: [], selected: new Set(), info: null };
 let dwDecision = null;  // 试运行决策：undefined=未定, null=取消, true=用去水印, false=保留水印
 
@@ -763,6 +763,123 @@ function waitDwDecision() {
     const timer = setInterval(() => {
       if (dwDecision !== undefined) { clearInterval(timer); resolve(dwDecision); }
     }, 150);
+  });
+}
+
+// ---------- 高消耗视频解析风险提示（只提示，由用户自己判断是否继续） ----------
+function showVideoRisk(risk) {
+  return new Promise(resolve => {
+    const modal = $('#videoRiskModal');
+    if (!modal) return resolve(false);
+    const high = risk.level === 'high';
+    $('#riskLevel').textContent = high ? '高消耗' : '较高消耗';
+    $('#riskLevel').className = 'risk-level ' + (high ? 'high' : 'medium');
+    $('#riskName').textContent = risk.title || '';
+    $('#riskName').style.display = risk.title ? '' : 'none';
+    let facts = Array.isArray(risk.facts) ? risk.facts.slice() : [];
+    if (!facts.length) {
+      if (risk.size_mb) facts.push(`体积 <b>${esc(risk.size_mb)} MB</b>`);
+      if (risk.duration_sec) facts.push(`时长 <b>${fmtTime(risk.duration_sec)}</b>`);
+      if (risk.quality) facts.push(`画质 <b>${esc(risk.quality)}</b>`);
+      if (risk.memory_mb) facts.push(`预计内存 <b>约 ${Math.round(risk.memory_mb)} MB</b>`);
+      if (risk.ram_gb) facts.push(`本机内存 <b>约 ${risk.ram_gb} GB</b>`);
+      if (risk.limit_mb) facts.push(`当前上限 <b>${risk.limit_mb} MB</b>`);
+    }
+    $('#riskFacts').innerHTML = facts.map(f => `<span>${f}</span>`).join('');
+    $('#riskReasons').innerHTML = (risk.reasons || []).map(r => `<li>${esc(r)}</li>`).join('');
+    $('#riskNote').textContent = risk.advice ||
+      '解析期间会占用较多内存、磁盘缓存与时间，并可能更容易触发平台限流；是否继续由你判断。';
+    const finish = (val) => {
+      modal.classList.add('hidden');
+      $('#riskOkBtn').onclick = null; $('#riskCancelBtn').onclick = null;
+      resolve(val);
+    };
+    $('#riskOkBtn').onclick = () => finish(true);
+    $('#riskCancelBtn').onclick = () => finish(false);
+    modal.querySelectorAll('[data-close]').forEach(el => { el.onclick = () => finish(false); });
+    modal.classList.remove('hidden');
+  });
+}
+
+// 解析前预检：普通视频直接放行；高消耗视频弹窗，用户点「继续解析」才返回 true
+async function confirmVideoRisk(source, quality) {
+  let pre;
+  try {
+    pre = await api('/api/video/precheck', jsonOpts('POST', {source, quality}));
+  } catch (e) {
+    return true;  // 预检失败不阻断，正式加载会给出具体错误
+  }
+  if (pre.over_limit) { alert(pre.over_limit); return false; }
+  if (pre.risk) {
+    const ok = await showVideoRisk(pre.risk);
+    if (!ok) toast('已取消解析');
+    return ok;
+  }
+  return true;
+}
+
+// 批量截帧前的高消耗视频选择：返回 {action:'cancel'} 或 {action:'proceed', policy:'all'|'selected'|'none', bvids:[]}
+function showBatchRisk(hcVideos, totalDur, count, maxDur) {
+  return new Promise(resolve => {
+    const modal = $('#batchRiskModal');
+    if (!modal) return resolve({ action: 'cancel' });
+    const hcCount = hcVideos.length;
+    const high = hcCount >= 3 || maxDur >= 1200;
+    $('#brLevel').textContent = hcCount ? (high ? '含多个高消耗' : '含高消耗') : '时长较长';
+    $('#brLevel').className = 'risk-level ' + (high ? 'high' : 'medium');
+    const facts = [
+      `视频数 <b>${count} 个</b>`,
+      `累计时长 <b>约 ${Math.round(totalDur / 60)} 分钟</b>`,
+      `最长 <b>${fmtTime(maxDur)}</b>`,
+    ];
+    if (hcCount) facts.push(`高消耗(≥10分钟) <b>${hcCount} 个</b>`);
+    $('#brFacts').innerHTML = facts.map(f => `<span>${f}</span>`).join('');
+    if (hcCount) {
+      $('#brHcBox').style.display = '';
+      $('#brList').innerHTML = hcVideos.map(v => `
+        <label class="br-row">
+          <input type="checkbox" class="br-cb" data-bv="${esc(v.bvid)}" checked>
+          <span class="br-title">${esc(v.title || v.bvid)}</span>
+          <span class="br-dur">${fmtTime(Number(v.duration) || 0)}</span>
+        </label>`).join('');
+      const cbs = () => $$('#brList .br-cb');
+      const upd = () => {
+        const n = cbs().filter(c => c.checked).length;
+        $('#brSelectedInfo').textContent = `已勾选 ${n}/${hcCount} 个`;
+        $('#brSelectedBtn').disabled = n === 0;
+      };
+      $('#brCheckAll').onclick = () => { cbs().forEach(c => { c.checked = true; }); upd(); };
+      $('#brCheckNone').onclick = () => { cbs().forEach(c => { c.checked = false; }); upd(); };
+      cbs().forEach(c => { c.onchange = upd; });
+      upd();
+      $('#brNoneBtn').style.display = '';
+      $('#brSelectedBtn').style.display = '';
+      $('#brAllBtn').textContent = '全部下载（含高消耗）';
+    } else {
+      $('#brHcBox').style.display = 'none';
+      $('#brNoneBtn').style.display = 'none';
+      $('#brSelectedBtn').style.display = 'none';
+      $('#brAllBtn').textContent = '继续批量截帧';
+    }
+    const reasons = [];
+    if (hcCount) reasons.push(`${hcCount} 个视频时长 ≥ 10 分钟（最长 ${fmtTime(maxDur)}），解析时更占内存与时间，下载也更费流量`);
+    if (totalDur >= 1800) reasons.push(`累计时长约 ${Math.round(totalDur / 60)} 分钟，批量下载与截帧需要较长时间，请保持网络稳定`);
+    reasons.push('未勾选/不下载的高消耗视频会被直接跳过（计入「已跳过」，不算失败），短视频照常处理；个别视频失败也不会终止整批');
+    reasons.push('单个视频体积 ≥200MB 时解析会整体读入内存（约占用同等内存）；批量连续下载更容易触发平台限流，可降低画质或分批勾选');
+    $('#brReasons').innerHTML = reasons.map(r => `<li>${esc(r)}</li>`).join('');
+    $('#brNote').textContent = '是否下载高消耗视频、下载哪些，由你在这里决定；开始后本次批量将按你的选择执行，不再逐条询问。';
+    const finish = (res) => {
+      modal.classList.add('hidden');
+      ['#brCancelBtn', '#brNoneBtn', '#brSelectedBtn', '#brAllBtn'].forEach(s => { $(s).onclick = null; });
+      resolve(res);
+    };
+    $('#brCancelBtn').onclick = () => finish({ action: 'cancel' });
+    $('#brNoneBtn').onclick = () => finish({ action: 'proceed', policy: 'none', bvids: [] });
+    $('#brSelectedBtn').onclick = () => finish({ action: 'proceed', policy: 'selected',
+      bvids: $$('#brList .br-cb').filter(c => c.checked).map(c => c.dataset.bv) });
+    $('#brAllBtn').onclick = () => finish({ action: 'proceed', policy: 'all', bvids: [] });
+    modal.querySelectorAll('[data-close]').forEach(el => { el.onclick = () => finish({ action: 'cancel' }); });
+    modal.classList.remove('hidden');
   });
 }
 
@@ -949,8 +1066,10 @@ async function openCreatorVideo(bvid) {
   $('#videoSource').value = source;
   toast(`正在加载 ${v ? v.title : bvid} …`);
   try {
+    const quality = $('#videoQuality').value;
+    if (!(await confirmVideoRisk(source, quality))) return;
     const meta = await api('/api/video/load', jsonOpts('POST',
-      {source, quality: $('#videoQuality').value}));
+      {source, quality, confirmed: true}));
     openVideo(meta);
   } catch (e) {}
 }
@@ -1002,8 +1121,10 @@ $('#creatorPreviewBtn').addEventListener('click', async () => {
   if (!first) return toast('请先勾选至少一个视频');
   toast('正在加载首个视频…');
   try {
+    const quality = $('#creatorQuality').value;
+    if (!(await confirmVideoRisk(first.bvid, quality))) return;
     const meta = await api('/api/video/load', jsonOpts('POST',
-      {source: first.bvid, quality: $('#creatorQuality').value}));
+      {source: first.bvid, quality, confirmed: true}));
     const fr = await api('/api/video/frame', jsonOpts('POST', {vid: meta.vid, t: 1.0}));
     await runDewatermarkPreview(fr.image, `https://www.bilibili.com/video/${first.bvid}`);
   } catch (e) {}
@@ -1026,13 +1147,32 @@ $('#creatorRunBtn').addEventListener('click', async () => {
     body.quality = $('#creatorQuality').value;
     body.frame_mode = 'count';
     body.frame_arg = parseInt($('#creatorFrameN').value) || 8;
-    // 批量前先试运行 1 张，让用户确认去水印效果
+    // 抓取前风控：先识别高消耗视频（时长 ≥10 分钟），由用户选择 全部下载 / 勾选部分 / 不下载
+    const durs = body.videos.map(v => Number(v.duration) || 0);
+    const hcVideos = body.videos.filter(v => (Number(v.duration) || 0) >= 600);
+    const totalDur = durs.reduce((a, b) => a + b, 0);
+    const maxDur = durs.length ? Math.max(...durs) : 0;
+    let hcAsked = false;
+    if (hcVideos.length > 0 || totalDur >= 1800) {
+      hcAsked = true;
+      const choice = await showBatchRisk(hcVideos, totalDur, body.videos.length, maxDur);
+      if (!choice || choice.action !== 'proceed') { toast('已取消批量任务'); return; }
+      body.high_cost_policy = choice.policy;           // all=全部下载 / selected=仅勾选 / none=不下载
+      if (choice.policy === 'selected') body.high_cost_bvids = choice.bvids;
+      body.allow_high_cost = choice.policy === 'all';  // 兼容旧字段
+    } else {
+      body.high_cost_policy = 'all';
+    }
+    // 批量前先试运行 1 张，让用户确认去水印效果（优先用短视频，避免为试运行先下载长视频）
     if (body.dewatermark) {
       try {
-        const firstVid = body.videos[0];
+        const firstVid = body.videos.find(v => (Number(v.duration) || 0) < 600) || body.videos[0];
+        if (!(await confirmVideoRisk(firstVid.bvid, body.quality))) {
+          toast('已取消批量任务'); return;
+        }
         const firstFrame = await api('/api/video/frame', jsonOpts('POST',
           {vid: (await api('/api/video/load', jsonOpts('POST',
-            {source: firstVid.bvid, quality: body.quality}))).vid, t: 1.0}));
+            {source: firstVid.bvid, quality: body.quality, confirmed: true}))).vid, t: 1.0}));
         await runDewatermarkPreview(firstFrame.image, `https://www.bilibili.com/video/${firstVid.bvid}`);
         const decision = await waitDwDecision();
         if (decision === null) { toast('已取消批量任务'); $('#creatorRunBtn').disabled = false; return; }
@@ -1041,7 +1181,7 @@ $('#creatorRunBtn').addEventListener('click', async () => {
         toast('试运行失败，按原设置继续');
       }
     }
-    if (!confirm(`将对 ${bvids.length} 个视频各截取 ${body.frame_arg} 帧并入库${body.dewatermark?'（去水印）':'（保留水印）'}（每批 ${body.batch_size} 个，暂停 ${body.batch_pause} 秒），继续？`)) return;
+    if (!hcAsked && !confirm(`将对 ${bvids.length} 个视频各截取 ${body.frame_arg} 帧并入库${body.dewatermark?'（去水印）':'（保留水印）'}（每批 ${body.batch_size} 个，暂停 ${body.batch_pause} 秒），继续？`)) return;
   }
   const btn = $('#creatorRunBtn');
   btn.disabled = true;
@@ -1058,16 +1198,22 @@ $('#creatorRunBtn').addEventListener('click', async () => {
            <button class="btn" onclick="jobControl('${jid}','stop')">⏹ 停止</button>
          </div>`;
     });
-    const fails = d.results.filter(r => !r.ok);
+    const skipped = d.results.filter(r => r.skipped);
+    const fails = d.results.filter(r => !r.ok && !r.skipped);
     const okList = d.results.filter(r => r.ok);
     $('#creatorResult').innerHTML =
       `<b>${d.stopped ? '批量已停止' : '批量完成'}</b>：成功 ${d.success}/${d.total}` +
+      (skipped.length ? ` · 按选择跳过 ${skipped.length} 个高消耗` : '') +
       (okList.length ? '<br><span class="muted">成功：' + okList.slice(0,8).map(r =>
         `${esc(r.bvid)}${r.saved ? '(' + r.saved + '帧)' : ''}`).join('、') +
         (okList.length > 8 ? ` 等${okList.length}个` : '') + '</span>' : '') +
+      (skipped.length ? '<br><span class="muted">已跳过（高消耗，按你的选择未下载）：' +
+        skipped.slice(0,8).map(r => `${esc(r.title || r.bvid)}${r.duration ? '(' + fmtTime(r.duration) + ')' : ''}`).join('、') +
+        (skipped.length > 8 ? ` 等${skipped.length}个` : '') + '</span>' : '') +
       (fails.length ? `<br><span style="color:#c00">失败 ${fails.length} 个：</span>` +
         fails.slice(0,5).map(f => `${f.bvid}(${esc(f.reason||'')})`).join('、') : '');
     toast(`批量完成：成功 ${d.success}/${d.total}` +
+      (skipped.length ? `，跳过 ${skipped.length} 个高消耗` : '') +
       (d.cleaned ? `，已清理 ${d.cleaned} 个视频缓存` : ''));
     if (mode === 'frames') loadCacheList();
   } catch (e) {
@@ -1162,11 +1308,19 @@ $('#videoLoadBtn').addEventListener('click', async () => {
   if (!src) return toast('请输入 BV 号或视频路径');
   const btn = $('#videoLoadBtn');
   btn.disabled = true;
+  const quality = $('#videoQuality').value;
   $('#videoLoadProgress').classList.remove('hidden');
+  $('#videoLoadProgress').innerHTML = progressHTML(0, 4, '正在预检视频信息（不下载）…');
+  // 高消耗视频先给风险提示，由用户决定是否继续
+  const proceed = await confirmVideoRisk(src, quality);
+  if (!proceed) {
+    btn.disabled = false;
+    $('#videoLoadProgress').classList.add('hidden');
+    return;
+  }
   $('#videoLoadProgress').innerHTML = progressHTML(0, 4, '正在启动加载…');
   try {
-    const quality = $('#videoQuality').value;
-    const started = await api('/api/video/load-async', jsonOpts('POST', {source: src, quality}));
+    const started = await api('/api/video/load-async', jsonOpts('POST', {source: src, quality, confirmed: true}));
     const meta = await pollJob(started.job_id, (p) => {
       $('#videoLoadProgress').innerHTML = progressHTML(p.done, p.total || 4,
         `${p.phase || ''} · ${p.detail || ''}`);
@@ -1222,11 +1376,16 @@ $('#videoSeek').addEventListener('input', (e) => {
 $('#videoSeek').addEventListener('change', () => { videoState.dragging = false; });
 
 function addPending(frames) {
-  for (const f of frames) {
+  let added = 0, dup = 0;
+  for (const f of frames || []) {
+    const ft = Number(f.t) || 0;
+    if (videoState.pending.some(p => Math.abs((Number(p.t) || 0) - ft) < 0.05)) { dup++; continue; }
     videoState.pending.push({ id: videoState.nextId++, t: f.t, image: f.image,
                               width: f.width, height: f.height, checked: true });
+    added++;
   }
   renderPending();
+  return { added, dup };
 }
 // 待选帧放大预览与连续筛选（滚轮缩放 + 拖动平移 + 双击复位）
 let frameZoomIdx = 0;
@@ -1347,27 +1506,73 @@ function updateSaveBtn() {
 }
 $('#grabCurrentBtn').addEventListener('click', async () => {
   if (!videoState.vid) return toast('请先加载视频');
+  if (videoState.batchBusy) return toast('批量截帧进行中，请稍候或先停止');
   const t = vp().currentTime || 0;
   try {
     const d = await api('/api/video/frame', jsonOpts('POST', {vid: videoState.vid, t}));
-    addPending([d]); toast(`已截取 ${fmtTime(t)} 的帧`);
+    const r = addPending([d]);
+    toast(r.added ? `已截取 ${fmtTime(t)} 的帧` : `${fmtTime(t)} 的帧已在待选区`);
   } catch (e) {}
 });
-$('#grabBatchBtn').addEventListener('click', async () => {
+
+// 批量生成：后台任务 + 进度条 + 按钮禁用/后端防重（同一视频同时只允许一个任务）
+function setFrameBatchBusy(busy, jobId) {
+  videoState.batchBusy = !!busy;
+  videoState.batchJob = busy ? (jobId || '') : '';
+  ['#grabBatchBtn', '#grabCountBtn', '#grabCurrentBtn'].forEach(s => {
+    const el = $(s); if (el) el.disabled = !!busy;
+  });
+}
+async function runFrameBatch(mode, label, payload) {
   if (!videoState.vid) return toast('请先加载视频');
+  if (videoState.batchBusy) return toast('批量截帧正在进行中，请等待完成或先停止');
+  const myVid = videoState.vid;
+  const box = $('#frameBatchProgress');
+  setFrameBatchBusy(true);
+  box.classList.remove('hidden');
+  box.innerHTML = progressHTML(0, 0, `正在启动「${label}」…`);
   try {
-    const d = await api('/api/video/frames-batch', jsonOpts('POST', {
-      vid: videoState.vid, mode: 'interval', interval: parseFloat($('#frameInterval').value)||2 }));
-    addPending(d.frames); toast(`已生成 ${d.count} 帧`);
-  } catch (e) {}
+    const started = await api('/api/video/frames-batch-async', jsonOpts('POST',
+      Object.assign({vid: myVid, mode}, payload)));
+    const jid = started.job_id;
+    videoState.batchJob = jid;
+    let last = {};
+    const res = await pollJob(jid, (p) => {
+      last = p;
+      const total = p.total || started.total || 0;
+      box.innerHTML = progressHTML(p.done || 0, total,
+        `${p.phase || '批量截帧'} · ${p.detail || ''}`) +
+        `<div class="task-actions" style="margin-top:6px">
+           <button class="btn ghost" style="padding:4px 10px;font-size:12px"
+             onclick="jobControl('${jid}','stop')">⏹ 停止</button>
+         </div>`;
+    });
+    const frames = (res && res.frames) || [];
+    const stopped = last.status === 'stopped';
+    if (videoState.vid === myVid) {
+      const r = addPending(frames);
+      const total = started.total || frames.length;
+      box.innerHTML = progressHTML(stopped ? frames.length : total, total,
+        `${stopped ? '已停止' : '完成'}：生成 ${frames.length} 帧，新增 ${r.added} 帧` +
+        (r.dup ? `，${r.dup} 帧已在待选区（跳过重复）` : ''));
+      toast(`${stopped ? '批量截帧已停止' : '批量截帧完成'}：新增 ${r.added} 帧` +
+        (r.dup ? `，跳过重复 ${r.dup} 帧` : ''));
+    }
+    setTimeout(() => { if (!videoState.batchBusy) box.classList.add('hidden'); }, 4000);
+  } catch (e) {
+    box.innerHTML = `<div class="hint" style="color:#c00">${esc(e.message || '批量截帧失败')}</div>`;
+    toast('批量截帧失败：' + (e.message || 'error'));
+  } finally {
+    setFrameBatchBusy(false);
+  }
+}
+$('#grabBatchBtn').addEventListener('click', () => {
+  const step = parseFloat($('#frameInterval').value) || 2;
+  runFrameBatch('interval', `间隔 ${step} 秒`, {interval: step});
 });
-$('#grabCountBtn').addEventListener('click', async () => {
-  if (!videoState.vid) return toast('请先加载视频');
-  try {
-    const d = await api('/api/video/frames-batch', jsonOpts('POST', {
-      vid: videoState.vid, mode: 'count', count: parseInt($('#frameCount').value)||10 }));
-    addPending(d.frames); toast(`已生成 ${d.count} 帧`);
-  } catch (e) {}
+$('#grabCountBtn').addEventListener('click', () => {
+  const n = parseInt($('#frameCount').value) || 10;
+  runFrameBatch('count', `均匀取 ${n} 帧`, {count: n});
 });
 $('#pendingPreviewBtn').addEventListener('click', async () => {
   const first = videoState.pending.find(f => f.checked);

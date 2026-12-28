@@ -17,7 +17,7 @@
 
 安全限制（防止误下超大文件）：
   - 视频时长上限 30 分钟
-  - 单视频下载上限 200MB
+  - 单视频下载上限默认 1GB（api_keys.json 的 video_max_mb 可调，范围 50~8192 MB）
   - 每个视频最多截 12 帧（均匀采样）
   - 默认只保留检出入脸的帧（人像图库定位），--no-face 可关闭
 
@@ -42,8 +42,24 @@ GALLERY_ROOT = os.path.join(BASE_DIR, "gallery")
 sys.path.insert(0, BASE_DIR)
 
 MAX_DURATION_SEC = 30 * 60      # 30 分钟
-MAX_VIDEO_BYTES = 200 * 1024 * 1024  # 200MB
+_DEFAULT_MAX_VIDEO_MB = 1024    # 单视频下载上限默认 1GB（api_keys.json 的 video_max_mb 可调）
+_VIDEO_MAX_MB_MIN = 50
+_VIDEO_MAX_MB_MAX = 8192
 MAX_FRAMES = 12
+
+
+def max_video_bytes() -> int:
+    """单个视频下载上限（字节）：api_keys.json 的 video_max_mb，缺省 1024，范围 50~8192。"""
+    mb = 0
+    try:
+        import runtime_paths as _rp
+        with open(_rp.data_path("api_keys.json"), "r", encoding="utf-8") as fh:
+            mb = int((json.load(fh) or {}).get("video_max_mb") or 0)
+    except Exception:
+        mb = 0
+    if mb <= 0:
+        mb = _DEFAULT_MAX_VIDEO_MB
+    return max(_VIDEO_MAX_MB_MIN, min(_VIDEO_MAX_MB_MAX, mb)) * 1024 * 1024
 
 
 def now() -> str:
@@ -145,22 +161,29 @@ def bili_get_video_url(bvid: str, session=None, quality: int = 0):
 
 
 def download_video(url: str, session=None) -> bytes:
-    """下载视频字节，带大小上限。"""
+    """下载视频字节（带大小上限，默认 1GB，可用 api_keys.json 的 video_max_mb 调整）。"""
     import image_scraper as s
     sess = session or s.make_session()
+    limit = max_video_bytes()
     r = sess.get(url, headers={"Referer": "https://www.bilibili.com/"},
                  timeout=(10, 60), stream=True)
     r.raise_for_status()
-    chunks, size = [], 0
-    deadline = time.time() + 300  # 总下载时间上限，防止慢速连接把批量任务无限拖住
+    buf = bytearray()
+    size = 0
+    # 总时长上限按体积放宽：200MB 内 300 秒，超出部分每 MB 加 1 秒，封顶 1800 秒
+    over = max(0, limit // (1024 * 1024) - 200)
+    deadline = time.time() + min(1800, 300 + over)
     for chunk in r.iter_content(1024 * 64):
         size += len(chunk)
-        if size > MAX_VIDEO_BYTES:
-            raise RuntimeError(f"视频超过 {MAX_VIDEO_BYTES // 1024 // 1024}MB 上限，已中止")
+        if size > limit:
+            r.close()
+            raise RuntimeError(
+                f"视频超过 {limit // 1024 // 1024}MB 上限，已中止（可把 api_keys.json 的 video_max_mb 调大）")
         if time.time() > deadline:
-            raise RuntimeError("视频下载超时（超过 300 秒），已中止")
-        chunks.append(chunk)
-    return b"".join(chunks)
+            r.close()
+            raise RuntimeError("视频下载超时，已中止")
+        buf.extend(chunk)
+    return buf
 
 
 def extract_frames(video_bytes: bytes, max_frames: int = MAX_FRAMES,

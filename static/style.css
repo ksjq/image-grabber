@@ -250,3 +250,25 @@ textarea.input{resize:vertical}
 .cred-row{display:flex;align-items:center;gap:8px;margin:6px 0;flex-wrap:wrap;font-size:12px}
 .cred-row .cred-name{width:42px;font-weight:600;color:var(--text)}
 .cred-row .cred-state{width:78px;font-size:11px;color:var(--muted)}
+
+/* 高消耗视频解析风险提示弹窗 */
+.risk-level{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:20px;vertical-align:middle;margin-left:6px}
+.risk-level.medium{background:#fff3d6;color:#9a6400;border:1px solid #f0d28a}
+.risk-level.high{background:#fde8e8;color:#b3261e;border:1px solid #f0b4b6}
+.risk-name{font-size:13px;font-weight:600;color:var(--ink);margin-bottom:8px;word-break:break-all}
+.risk-facts{display:flex;flex-wrap:wrap;gap:8px}
+.risk-facts span{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px;color:var(--muted)}
+.risk-facts span b{color:var(--ink)}
+.risk-reasons{margin:4px 0 0;padding-left:18px;font-size:12.5px;line-height:1.85;color:var(--ink)}
+.risk-reasons li{margin:2px 0}
+.btn.risk-ok{background:#d97706;color:#fff;border-color:#d97706}
+.btn.risk-ok:hover{background:#b45309;border-color:#b45309}
+/* 批量截帧前高消耗视频选择列表 */
+.br-list{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:var(--bg)}
+.br-row{display:flex;align-items:flex-start;gap:8px;padding:6px 2px;border-bottom:1px dashed var(--line);font-size:12.5px;cursor:pointer}
+.br-row:last-child{border-bottom:0}
+.br-row input{margin-top:2px;accent-color:var(--brand)}
+.br-row .br-title{flex:1;min-width:0;word-break:break-all;color:var(--ink)}
+.br-row .br-dur{flex:none;color:#9a6400;font-weight:700;font-variant-numeric:tabular-nums}
+.br-quick{display:flex;align-items:center;gap:8px;margin-top:8px}
+.btn.risk-ok:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none}

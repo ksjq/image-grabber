@@ -9,5 +9,7 @@
   "_pixiv_cookie说明": "Pixiv 登录 Cookie（PHPSESSID），仅源码版「P站搜索」使用；R-18 / 仅登录可见作品需要。可在界面点「Pixiv Cookie」填写，不要提交到公开仓库。",
   "pixiv_cookie": "",
   "_web_password说明": "图片库前端访问密码（PBKDF2 加盐哈希，由 set_password.py 或界面「设置密码」写入；留空 = 不启用密码）。忘记密码可运行 python set_password.py --clear。",
-  "web_password": ""
+  "web_password": "",
+  "_video_max_mb说明": "单个视频下载大小上限（MB），默认 1024（1GB），范围 50~8192；抖音/快手/B站解析下载与截帧都受此限制。",
+  "video_max_mb": 1024
 }

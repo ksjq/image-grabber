@@ -676,11 +676,128 @@ def _pick_best_video_format(formats: list, max_height: int = 0) -> dict | None:
                                      f.get("tbr") or 0))
 
 
-_MAX_VIDEO_DOWNLOAD = 200 * 1024 * 1024  # 单个视频下载上限 200MB
+_DEFAULT_VIDEO_MAX_MB = 1024   # 单个视频下载上限默认 1GB（api_keys.json 的 video_max_mb 可调）
+_VIDEO_MAX_MB_MIN = 50
+_VIDEO_MAX_MB_MAX = 8192       # 上限 8GB，避免误填一个超大数字把磁盘/内存吃满
+
+
+def _video_max_mb() -> int:
+    """读取单个视频下载上限（MB）：api_keys.json 的 video_max_mb，缺省 1024，范围 50~8192。"""
+    val = 0
+    try:
+        with open(_rp.data_path("api_keys.json"), "r", encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        if isinstance(cfg, dict):
+            val = int(cfg.get("video_max_mb") or 0)
+    except Exception:
+        val = 0
+    if val <= 0:
+        val = _DEFAULT_VIDEO_MAX_MB
+    return max(_VIDEO_MAX_MB_MIN, min(_VIDEO_MAX_MB_MAX, val))
+
+
+def _video_max_bytes() -> int:
+    return _video_max_mb() * 1024 * 1024
+
+
+def _video_deadline_sec(size: int) -> int:
+    """下载总时长上限：200MB 以内 300 秒，超出部分每 MB 加 1 秒，封顶 1800 秒。"""
+    over = max(0, int(size or 0) - 200 * 1024 * 1024) // (1024 * 1024)
+    return int(min(1800, 300 + over))
 
 
 def _fmt_mb(n: int) -> str:
     return f"{n / 1048576:.1f} MB"
+
+
+_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+       "Chrome/126 Safari/537.36")
+
+# 高消耗视频风险提示阈值（只做提醒、由用户决定是否继续，不替用户拦截）
+_RISK_SIZE_WARN_MB = 200      # 体积达到该值提示
+_RISK_SIZE_STRONG_MB = 500    # 体积达到该值强提示
+_RISK_DURATION_WARN_SEC = 10 * 60   # 时长达到该值提示
+_RISK_DURATION_STRONG_SEC = 20 * 60  # 时长达到该值强提示
+
+
+def _total_ram_bytes() -> int:
+    """本机物理内存总量（字节）；取不到返回 0。"""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong),
+                            ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong),
+                            ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong),
+                            ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong),
+                            ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = _MEMORYSTATUSEX()
+            m.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+                return int(m.ullTotalPhys)
+            return 0
+        return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
+    except Exception:
+        return 0
+
+
+def _video_risk_report(size: int = 0, duration: float = 0, quality: str = "",
+                       limit: int = 0, title: str = "") -> dict:
+    """评估高消耗视频的解析风险，返回给前端展示的风险报告；未达阈值返回 None。
+
+    只列出用户可据以决策的硬指标（体积/时长/本机内存占比），不代替用户做决定。
+    """
+    limit = limit or _video_max_bytes()
+    limit_mb = limit // 1048576
+    size = max(0, int(size or 0))
+    try:
+        duration = max(0.0, float(duration or 0))
+    except (TypeError, ValueError):
+        duration = 0.0
+    size_mb = size / 1048576.0
+    reasons, score = [], 0
+
+    if size_mb >= _RISK_SIZE_STRONG_MB:
+        score += 3
+        reasons.append(f"体积约 {_fmt_mb(size)}，解析时整个视频要整体读入内存（约占用同等大小的内存）并写入磁盘缓存")
+    elif size_mb >= _RISK_SIZE_WARN_MB:
+        score += 1
+        reasons.append(f"体积约 {_fmt_mb(size)}，解析时会占用约同等大小的内存与磁盘缓存")
+    if duration >= _RISK_DURATION_STRONG_SEC:
+        score += 2
+        reasons.append(f"时长约 {int(round(duration / 60))} 分钟，下载等待久，截帧定位（seek）可能较慢")
+    elif duration >= _RISK_DURATION_WARN_SEC:
+        score += 1
+        reasons.append(f"时长约 {int(round(duration / 60))} 分钟，下载与截帧会比短视频更久")
+    ram = _total_ram_bytes()
+    if ram and size:
+        ratio = size / ram
+        if ratio >= 0.5:
+            score += 3
+            reasons.append(f"预计占用内存约 {_fmt_mb(size)}，超过本机内存（约 {ram / 1073741824:.1f} GB）的一半，可能卡顿甚至内存不足")
+        elif ratio >= 0.25:
+            score += 1
+            reasons.append(f"预计占用内存约 {_fmt_mb(size)}，约占本机内存（约 {ram / 1073741824:.1f} GB）的 {ratio * 100:.0f}%，同时做别的事会明显变卡")
+    if score <= 0:
+        return None
+    return {
+        "level": "high" if score >= 3 else "medium",
+        "title": (title or "")[:80],
+        "size_mb": round(size_mb, 1),
+        "duration_sec": int(round(duration)),
+        "quality": quality or "",
+        "memory_mb": round(size_mb, 1),
+        "ram_gb": round(ram / 1073741824, 1) if ram else 0,
+        "limit_mb": limit_mb,
+        "reasons": reasons,
+        "advice": ("解析期间会占用较多内存、磁盘缓存与时间，长时间多连接下载也更容易触发平台限流；"
+                   "可降低画质、换较小/较短的视频，或关闭其它占内存的程序。是否继续由你判断。"),
+    }
 
 
 def _probe_remote_size(sess, url: str, headers: dict):
@@ -726,36 +843,43 @@ def _probe_remote_size(sess, url: str, headers: dict):
     return size, supports_range
 
 
-def _stream_download(sess, url: str, headers: dict, known_size: int = 0) -> bytes:
-    """单连接顺序下载（带 200MB 大小上限与 300 秒总时长上限）。"""
+def _stream_download(sess, url: str, headers: dict, known_size: int = 0) -> bytearray:
+    """单连接顺序下载（带大小上限与总时长上限，上限默认 1GB，可用 video_max_mb 调整）。
+
+    用 bytearray 顺序追加，避免 chunks 列表 + join 的双份内存峰值。
+    """
+    limit = _video_max_bytes()
+    limit_mb = limit // 1048576
     r = sess.get(url, headers=headers, timeout=(10, 60), stream=True)
     r.raise_for_status()
     cl = (r.headers.get("Content-Length") or "").strip()
     if not known_size and cl.isdigit():
         known_size = int(cl)
-    if known_size and known_size > _MAX_VIDEO_DOWNLOAD:
+    if known_size and known_size > limit:
         r.close()
         raise RuntimeError(
-            f"视频大小约 {_fmt_mb(known_size)}，超过 {_MAX_VIDEO_DOWNLOAD // 1048576}MB 上限，无法下载（请换较小的视频或降低画质）")
-    chunks, size = [], 0
-    deadline = time.time() + 300
+            f"视频大小约 {_fmt_mb(known_size)}，超过 {limit_mb}MB 上限，无法下载（可把 api_keys.json 的 video_max_mb 调大，或换较小的视频/降低画质）")
+    buf = bytearray()
+    size = 0
+    deadline = time.time() + _video_deadline_sec(known_size or limit)
     for chunk in r.iter_content(1024 * 64):
         size += len(chunk)
-        if size > _MAX_VIDEO_DOWNLOAD:
+        if size > limit:
             r.close()
-            raise RuntimeError(f"视频超过 {_MAX_VIDEO_DOWNLOAD // 1048576}MB 上限，已中止")
+            raise RuntimeError(f"视频超过 {limit_mb}MB 上限，已中止（可把 api_keys.json 的 video_max_mb 调大）")
         if time.time() > deadline:
             r.close()
-            raise RuntimeError("视频下载超时（超过 300 秒），已中止")
-        chunks.append(chunk)
-    return b"".join(chunks)
+            raise RuntimeError("视频下载超时，已中止")
+        buf.extend(chunk)
+    return buf
 
 
-def _range_download(sess, url: str, headers: dict, total: int, workers: int = 8) -> bytes:
+def _range_download(sess, url: str, headers: dict, total: int, workers: int = 8) -> bytearray:
     """多线程 Range 分段下载后按序合并（仅当 CDN 支持 Range 且总大小已知时使用）。
 
     参考 YunX-Desktop 的 ChunkDownloader 思路：探测总大小 → 分段（Range）并发下载 →
     单段失败重试 3 次 → 全部成功后按顺序合并并校验总长度；失败由调用方回退整文件下载。
+    预分配一整块 bytearray，各段下载完直接写入对应区间，避免「分段列表 + join」的双份内存。
     """
     import concurrent.futures as _cf
     part = max(1024 * 1024, min(8 * 1024 * 1024, (total + workers - 1) // workers))
@@ -785,23 +909,21 @@ def _range_download(sess, url: str, headers: dict, total: int, workers: int = 8)
         e = min(total - 1, s + part - 1)
         ranges.append((s, e))
         s = e + 1
-    parts = [b""] * len(ranges)
+    buf = bytearray(total)
     with _cf.ThreadPoolExecutor(max_workers=min(workers, len(ranges))) as ex:
-        futs = {ex.submit(_fetch, a, b): i for i, (a, b) in enumerate(ranges)}
+        futs = {ex.submit(_fetch, a, b): (a, b) for a, b in ranges}
         for fut in _cf.as_completed(futs):
-            parts[futs[fut]] = fut.result()
-    data = b"".join(parts)
-    if len(data) != total:
-        raise RuntimeError(f"合并后大小不符（{len(data)} != {total}）")
-    return data
+            a, b = futs[fut]
+            buf[a:b + 1] = fut.result()
+    return buf
 
 
 def _download_ytdlp_format(fmt: dict, page_url: str) -> bytes:
     """下载 yt-dlp 解析出的单个视频格式（带来源页 Referer 防盗链）。
 
-    1) 先探测视频大小（yt-dlp 元数据 / HEAD / Range 探针）：超过 200MB 立刻报错并提示实际大小，
-       不再先下载 200MB 才中止；
-    2) 大小已知且 ≤200MB、CDN 支持 Range 时用多线程分段下载后合并（抖音等 CDN 单连接限速时更快）；
+    1) 先探测视频大小（yt-dlp 元数据 / HEAD / Range 探针）：超过上限立刻报错并提示实际大小，
+       不再先下载到上限才中止；上限默认 1GB，可在 api_keys.json 的 video_max_mb 调整（50~8192）；
+    2) 大小已知且 ≤ 上限、CDN 支持 Range 时用多线程分段下载后合并（抖音等 CDN 单连接限速时更快）；
     3) 不支持 Range 或分段失败自动回退单连接顺序下载（仍带大小与总时长上限）。
     国内平台（抖音/快手/B站）直连，避免梯子代理导致 CDN 连接失败。
     """
@@ -815,6 +937,8 @@ def _download_ytdlp_format(fmt: dict, page_url: str) -> bytes:
     if fmt.get("http_headers"):
         headers.update(fmt["http_headers"])
 
+    limit = _video_max_bytes()
+    limit_mb = limit // 1048576
     size = 0
     for k in ("filesize", "filesize_approx"):
         try:
@@ -827,9 +951,9 @@ def _download_ytdlp_format(fmt: dict, page_url: str) -> bytes:
     probe_size, supports_range = _probe_remote_size(sess, url, headers)
     if probe_size:
         size = probe_size
-    if size and size > _MAX_VIDEO_DOWNLOAD:
+    if size and size > limit:
         raise RuntimeError(
-            f"视频大小约 {_fmt_mb(size)}，超过 {_MAX_VIDEO_DOWNLOAD // 1048576}MB 上限，无法下载（请换较小的视频或降低画质）")
+            f"视频大小约 {_fmt_mb(size)}，超过 {limit_mb}MB 上限，无法下载（可把 api_keys.json 的 video_max_mb 调大，或换较小的视频/降低画质）")
 
     if supports_range and size >= 4 * 1024 * 1024:
         for _ in range(2):  # 分段整体最多尝试 2 轮，仍失败则回退整文件单连接下载
@@ -910,6 +1034,169 @@ def _probe_video(path: str) -> dict:
             "width": w, "height": h}
 
 
+def _resolve_video_source(src: str, want_q: int) -> dict:
+    """解析视频来源元信息（不下载视频）：本地文件 / B站 BV 号 / 分享链接。
+
+    返回 {kind, title, author, page_url, fmt, url, qn_desc, duration}；失败抛异常。
+    B站/链接解析会发网络请求（B站取播放地址、yt-dlp 解析格式），不下载视频本体。
+    """
+    if os.path.isfile(src):
+        return {"kind": "local", "path": src,
+                "title": os.path.splitext(os.path.basename(src))[0],
+                "author": "本地视频", "page_url": f"local://{src}",
+                "fmt": None, "url": "", "qn_desc": "本地文件", "duration": 0}
+    if re.match(r"^BV[a-zA-Z0-9]+$", src) or (
+            re.search(r"BV[a-zA-Z0-9]+", src) and "bilibili" in src.lower()):
+        import video_frames as vf
+        bvid = re.search(r"BV[a-zA-Z0-9]+", src).group(0)
+        bili_qn = {1080: 80, 720: 64, 480: 32, 360: 16}.get(want_q, 0)
+        url, title, author, qn_desc = vf.bili_get_video_url(bvid, quality=bili_qn)
+        return {"kind": "bilibili", "bvid": bvid, "title": title, "author": author,
+                "page_url": f"https://www.bilibili.com/video/{bvid}",
+                "fmt": {"url": url}, "url": url, "qn_desc": qn_desc, "duration": 0}
+    if src.lower().startswith(("http://", "https://", "magnet:")):
+        import link_parser as lp
+        info = lp.parse_link(src)
+        title = str(info.get("title") or src)[:120]
+        author = str(info.get("uploader") or info.get("channel") or "")
+        fmt = _pick_best_video_format(info.get("formats") or [], want_q)
+        if not fmt:
+            raise RuntimeError("该链接是图文帖（无视频流）。请用「链接解析入库」功能存图，或提供一个视频链接")
+        qn_desc = f"{fmt.get('width','?')}×{fmt.get('height','?')} {fmt.get('ext','')}"
+        dur = info.get("duration") or fmt.get("duration") or 0
+        try:
+            dur = float(dur or 0)
+        except (TypeError, ValueError):
+            dur = 0.0
+        return {"kind": "link", "title": title, "author": author, "page_url": src,
+                "fmt": fmt, "url": fmt.get("url", ""), "qn_desc": qn_desc, "duration": dur}
+    raise RuntimeError("无法识别：请提供视频链接、BV 号或本地文件路径")
+
+
+_RESOLVE_CACHE = {}
+_RESOLVE_TTL = 120  # 秒：预检与正式加载共用一次解析结果，避免链接/播放地址解析两次
+_RESOLVE_LOCK = threading.Lock()
+
+
+def _resolve_cache_drop(src: str, want_q: int):
+    with _RESOLVE_LOCK:
+        _RESOLVE_CACHE.pop((src, want_q), None)
+
+
+def _get_resolved(src: str, want_q: int) -> dict:
+    key = (src, want_q)
+    now_ts = time.time()
+    with _RESOLVE_LOCK:
+        hit = _RESOLVE_CACHE.get(key)
+        if hit and now_ts - hit[0] < _RESOLVE_TTL:
+            return hit[1]
+    res = _resolve_video_source(src, want_q)
+    with _RESOLVE_LOCK:
+        if len(_RESOLVE_CACHE) > 20:
+            for k in [k for k, v in _RESOLVE_CACHE.items() if now_ts - v[0] >= _RESOLVE_TTL]:
+                _RESOLVE_CACHE.pop(k, None)
+            if len(_RESOLVE_CACHE) > 20:
+                _RESOLVE_CACHE.clear()
+        _RESOLVE_CACHE[key] = (now_ts, res)
+    return res
+
+
+def _bili_video_duration(bvid: str) -> float:
+    """B站视频时长（秒），失败返回 0。"""
+    try:
+        import image_scraper as s
+        sess = s.make_session(use_proxy=False)
+        r = sess.get("https://api.bilibili.com/x/web-interface/view",
+                     params={"bvid": bvid},
+                     headers={"Referer": f"https://www.bilibili.com/video/{bvid}/",
+                              "User-Agent": "Mozilla/5.0"}, timeout=8).json()
+        if r.get("code") == 0:
+            return float((r.get("data") or {}).get("duration") or 0)
+    except Exception:
+        pass
+    return 0.0
+
+
+def _video_precheck(src: str, want_q: int = 0) -> dict:
+    """解析前预检（不下载视频）：估算体积/时长，给出高消耗风险报告。
+
+    返回 {"risk": dict|None, "over_limit": str, "error": str, "size": int,
+          "duration": float, "title": str, "quality": str}。
+    预检失败不阻断正式加载（error 仅供前端判断），正式加载仍走原流程报错。
+    """
+    out = {"risk": None, "over_limit": "", "error": "", "size": 0,
+           "duration": 0.0, "title": "", "quality": ""}
+    try:
+        res = _get_resolved(src, want_q)
+    except Exception as exc:
+        out["error"] = f"{type(exc).__name__}: {str(exc)[:150]}"
+        return out
+    limit = _video_max_bytes()
+    size, duration = 0, 0.0
+    kind = res.get("kind")
+    if kind == "local":
+        try:
+            size = os.path.getsize(res["path"])
+        except OSError:
+            size = 0
+        try:
+            duration = float((_probe_video(res["path"]) or {}).get("duration") or 0)
+        except Exception:
+            duration = 0.0
+    elif kind == "bilibili":
+        try:
+            import image_scraper as s
+            sess = s.make_session(use_proxy=False)
+            size, _ = _probe_remote_size(sess, res["url"],
+                                         {"Referer": res["page_url"] + "/", "User-Agent": _UA})
+        except Exception:
+            size = 0
+        duration = _bili_video_duration(res.get("bvid") or "")
+    else:
+        fmt = res.get("fmt") or {}
+        try:
+            duration = float(res.get("duration") or 0)
+        except (TypeError, ValueError):
+            duration = 0.0
+        for k in ("filesize", "filesize_approx"):
+            try:
+                v = int(fmt.get(k) or 0)
+                if v > 0:
+                    size = v
+                    break
+            except (TypeError, ValueError):
+                pass
+        if not size:
+            try:
+                url = fmt.get("url") or ""
+                page_url = res.get("page_url") or src
+                cn_hosts = ("douyin", "kuaishou", "bilibili", "snssdk",
+                            "ixigua", "toutiao", "bytedance")
+                is_cn = any(h in (url + page_url).lower() for h in cn_hosts)
+                import image_scraper as s
+                sess = s.make_session(use_proxy=not is_cn)
+                headers = {"Referer": page_url, "User-Agent": _UA}
+                if fmt.get("http_headers"):
+                    headers.update(fmt["http_headers"])
+                size, _ = _probe_remote_size(sess, url, headers)
+            except Exception:
+                size = 0
+    out.update(size=size, duration=duration, title=(res.get("title") or "")[:120],
+               quality=res.get("qn_desc") or "")
+    if size and kind != "local" and size > limit:
+        out["over_limit"] = (f"视频大小约 {_fmt_mb(size)}，超过 {limit // 1048576}MB 上限，无法下载"
+                             f"（可把 api_keys.json 的 video_max_mb 调大，或换较小的视频/降低画质）")
+        return out
+    out["risk"] = _video_risk_report(size, duration, out["quality"], limit=limit,
+                                     title=out["title"])
+    return out
+
+
+def _want_q(d: dict) -> int:
+    q = str(d.get("quality", "auto")).lower()
+    return 0 if q == "auto" else (int(q) if q.isdigit() else 0)
+
+
 def _do_video_load(src: str, want_q: int, job_id: str = "") -> tuple:
     """加载视频核心逻辑，返回 (meta_dict, error_str)。job_id 存在时写进度。"""
     def prog(phase, detail, done=0, total=4):
@@ -919,37 +1206,27 @@ def _do_video_load(src: str, want_q: int, job_id: str = "") -> tuple:
     qn_desc = "—"
     prog("解析中", "正在分析视频来源…", 1)
     try:
-        if os.path.isfile(src):
-            raw = open(src, "rb").read()
-            title = os.path.splitext(os.path.basename(src))[0]
-            author = "本地视频"
-            page_url = f"local://{src}"
-        elif re.match(r"^BV[a-zA-Z0-9]+$", src) or (
-                re.search(r"BV[a-zA-Z0-9]+", src) and "bilibili" in src.lower()):
-            prog("获取B站地址", "正在解析 B站视频流…", 1)
+        if not os.path.isfile(src):
+            if re.match(r"^BV[a-zA-Z0-9]+$", src) or (
+                    re.search(r"BV[a-zA-Z0-9]+", src) and "bilibili" in src.lower()):
+                prog("获取B站地址", "正在解析 B站视频流…", 1)
+            else:
+                prog("解析链接", "正在调用解析器获取视频信息…", 1)
+        resolved = _get_resolved(src, want_q)
+        kind = resolved["kind"]
+        title, author, page_url = resolved["title"], resolved["author"], resolved["page_url"]
+        qn_desc = resolved["qn_desc"]
+        if kind == "local":
+            raw = open(resolved["path"], "rb").read()
+        elif kind == "bilibili":
             import video_frames as vf
-            bvid = re.search(r"BV[a-zA-Z0-9]+", src).group(0)
-            bili_qn = {1080: 80, 720: 64, 480: 32, 360: 16}.get(want_q, 0)
-            url, title, author, qn_desc = vf.bili_get_video_url(bvid, quality=bili_qn)
             prog("下载视频", f"正在下载 {title[:28]}…", 2)
-            raw = vf.download_video(url)
-            page_url = f"https://www.bilibili.com/video/{bvid}"
-        elif src.lower().startswith(("http://", "https://", "magnet:")):
-            prog("解析链接", "正在调用解析器获取视频信息…", 1)
-            import link_parser as lp
-            info = lp.parse_link(src)
-            title = str(info.get("title") or src)[:120]
-            author = str(info.get("uploader") or info.get("channel") or "")
-            page_url = src
-            fmt = _pick_best_video_format(info.get("formats") or [], want_q)
-            if not fmt:
-                return None, "该链接是图文帖（无视频流）。请用「链接解析入库」功能存图，或提供一个视频链接"
-            qn_desc = f"{fmt.get('width','?')}×{fmt.get('height','?')} {fmt.get('ext','')}"
-            prog("下载视频", f"正在下载 {title[:28]}…", 2)
-            raw = _download_ytdlp_format(fmt, src)
+            raw = vf.download_video(resolved["url"])
         else:
-            return None, "无法识别：请提供视频链接、BV 号或本地文件路径"
+            prog("下载视频", f"正在下载 {title[:28]}…", 2)
+            raw = _download_ytdlp_format(resolved["fmt"], page_url)
     except Exception as exc:
+        _resolve_cache_drop(src, want_q)  # 缓存的直链/解析结果可能过期，下次重新解析
         return None, f"加载失败: {type(exc).__name__}: {str(exc)[:150]}"
 
     prog("写入缓存", f"已下载 {len(raw)//1024//1024} MB，正在保存…", 3)
@@ -972,15 +1249,46 @@ def _do_video_load(src: str, want_q: int, job_id: str = "") -> tuple:
     return meta, None
 
 
-@app.route("/api/video/load", methods=["POST"])
-def video_load():
-    """同步加载视频（兼容旧调用），返回 vid+元信息。"""
+@app.route("/api/video/precheck", methods=["POST"])
+def video_precheck():
+    """解析前预检（不下载视频）：估算体积/时长，高消耗时返回风险报告供用户决定。"""
     d = request.get_json(force=True) or {}
     src = str(d.get("source", "")).strip()
-    want_q = str(d.get("quality", "auto")).lower()
-    want_q = 0 if want_q == "auto" else (int(want_q) if str(want_q).isdigit() else 0)
     if not src:
         return jsonify({"error": "请提供视频链接、BV 号或本地文件路径"}), 400
+    return jsonify(_video_precheck(src, _want_q(d)))
+
+
+def _video_load_gate(d: dict, src: str, want_q: int):
+    """加载前的统一闸门：超上限报错；高消耗且用户未确认 → 409 让前端弹风险提示。
+
+    返回 None（放行）或 (payload_dict, http_status)。
+    """
+    pre = _video_precheck(src, want_q)
+    if pre.get("over_limit"):
+        return {"error": pre["over_limit"], "over_limit": True}, 400
+    if pre.get("error"):
+        return {"error": pre["error"]}, 500
+    if pre.get("risk") and not bool(d.get("confirmed")):
+        return {"need_confirm": True, "risk": pre["risk"]}, 409
+    return None
+
+
+@app.route("/api/video/load", methods=["POST"])
+def video_load():
+    """同步加载视频（兼容旧调用），返回 vid+元信息。
+
+    高消耗视频未带 confirmed=true 时返回 409 {need_confirm, risk}，由用户判断是否继续。
+    """
+    d = request.get_json(force=True) or {}
+    src = str(d.get("source", "")).strip()
+    want_q = _want_q(d)
+    if not src:
+        return jsonify({"error": "请提供视频链接、BV 号或本地文件路径"}), 400
+    gate = _video_load_gate(d, src, want_q)
+    if gate is not None:
+        payload, code = gate
+        return jsonify(payload), code
     meta, err = _do_video_load(src, want_q)
     if err:
         return jsonify({"error": err}), 500
@@ -989,13 +1297,19 @@ def video_load():
 
 @app.route("/api/video/load-async", methods=["POST"])
 def video_load_async():
-    """异步加载视频，立即返回 job_id 供前端轮询进度。"""
+    """异步加载视频，立即返回 job_id 供前端轮询进度。
+
+    高消耗视频未带 confirmed=true 时返回 409 {need_confirm, risk}，由用户判断是否继续。
+    """
     d = request.get_json(force=True) or {}
     src = str(d.get("source", "")).strip()
-    want_q = str(d.get("quality", "auto")).lower()
-    want_q = 0 if want_q == "auto" else (int(want_q) if str(want_q).isdigit() else 0)
+    want_q = _want_q(d)
     if not src:
         return jsonify({"error": "请提供视频链接、BV 号或本地文件路径"}), 400
+    gate = _video_load_gate(d, src, want_q)
+    if gate is not None:
+        payload, code = gate
+        return jsonify(payload), code
     job_id = uuid.uuid4().hex[:12]
     progress_update(job_id, type="video_load", total=4, done=0,
                     phase="排队中", detail="准备加载视频", status="running",
@@ -1082,9 +1396,36 @@ def video_frame():
                     "image": "data:image/jpeg;base64," + _img_to_b64(img)})
 
 
+_FRAMES_BUSY = set()            # 正在批量截帧的 vid：防重复点击/并发重复抓取（同一视频同时只允许一个任务）
+_FRAMES_BUSY_LOCK = threading.Lock()
+
+
+def _frames_batch_times(d: dict, duration: float):
+    """计算单视频批量截帧的时间点，返回 (ts, label)；参数非法抛 ValueError。"""
+    mode = d.get("mode", "interval")
+    if mode == "count":
+        n = max(1, min(30, int(d.get("count", 10))))
+        ts = [duration * (i + 0.5) / n for i in range(n)]
+        return ts, f"均匀取 {n} 帧"
+    step = max(0.2, float(d.get("interval", 2)))
+    ts, t = [], 0.0
+    while t < duration and len(ts) < 30:
+        ts.append(round(t, 2))
+        t += step
+    return ts, f"每 {step:g} 秒 1 帧"
+
+
+def _fmt_ts(sec: float) -> str:
+    s = max(0, int(sec or 0))
+    return f"{s // 60:02d}:{s % 60:02d}"
+
+
 @app.route("/api/video/frames-batch", methods=["POST"])
 def video_frames_batch():
-    """定帧批量截取：按间隔/数量均匀采样，返回 base64 帧列表（不入库）。"""
+    """定帧批量截取（同步、兼容旧调用）：按间隔/数量均匀采样，返回 base64 帧列表（不入库）。
+
+    同一视频同一时间只允许一个批量截帧任务，重复/并发提交返回 409（防重复抓取）。
+    """
     d = request.get_json(force=True) or {}
     vid = str(d.get("vid", ""))
     meta = _load_video_meta(vid) or {}
@@ -1092,28 +1433,92 @@ def video_frames_batch():
     path = _video_file_path(vid)
     if not os.path.exists(path) or duration <= 0:
         return jsonify({"error": "视频不存在或元信息缺失"}), 404
-    mode = d.get("mode", "interval")
     try:
-        if mode == "count":
-            n = max(1, min(30, int(d.get("count", 10))))
-            ts = [duration * (i + 0.5) / n for i in range(n)]
-        else:
-            step = max(0.2, float(d.get("interval", 2)))
-            ts = []
-            t = 0.0
-            while t < duration and len(ts) < 30:
-                ts.append(round(t, 2))
-                t += step
+        ts, _label = _frames_batch_times(d, duration)
     except (TypeError, ValueError):
         return jsonify({"error": "参数无效"}), 400
-    frames = []
-    for t in ts:
-        img = _frame_at(path, t)
-        if img is None:
-            continue
-        frames.append({"t": t, "width": img.width, "height": img.height,
-                       "image": "data:image/jpeg;base64," + _img_to_b64(img)})
-    return jsonify({"frames": frames, "count": len(frames)})
+    if not ts:
+        return jsonify({"error": "没有可截取的时间点"}), 400
+    with _FRAMES_BUSY_LOCK:
+        if vid in _FRAMES_BUSY:
+            return jsonify({"error": "该视频正在批量截帧中，请等待当前任务完成", "busy": True}), 409
+        _FRAMES_BUSY.add(vid)
+    try:
+        frames = []
+        for t in ts:
+            img = _frame_at(path, t)
+            if img is None:
+                continue
+            frames.append({"t": t, "width": img.width, "height": img.height,
+                           "image": "data:image/jpeg;base64," + _img_to_b64(img)})
+        return jsonify({"frames": frames, "count": len(frames)})
+    finally:
+        with _FRAMES_BUSY_LOCK:
+            _FRAMES_BUSY.discard(vid)
+
+
+@app.route("/api/video/frames-batch-async", methods=["POST"])
+def video_frames_batch_async():
+    """定帧批量截取（后台任务 + 进度）：立即返回 job_id，前端轮询 /api/progress/<job_id> 取进度与结果。
+
+    - 同一视频同时只允许一个批量截帧任务：重复点击/并发提交返回 409（防重复抓取）；
+    - 每截一帧更新进度（done/total/当前时间点）；
+    - 可 /api/job/<job_id>/stop 停止，已生成的帧保留在结果里。
+    """
+    d = request.get_json(force=True) or {}
+    vid = str(d.get("vid", ""))
+    meta = _load_video_meta(vid) or {}
+    duration = float(meta.get("duration") or 0)
+    path = _video_file_path(vid)
+    if not os.path.exists(path) or duration <= 0:
+        return jsonify({"error": "视频不存在或元信息缺失"}), 404
+    try:
+        ts, label = _frames_batch_times(d, duration)
+    except (TypeError, ValueError):
+        return jsonify({"error": "参数无效"}), 400
+    if not ts:
+        return jsonify({"error": "没有可截取的时间点"}), 400
+    with _FRAMES_BUSY_LOCK:
+        if vid in _FRAMES_BUSY:
+            return jsonify({"error": "该视频正在批量截帧中，请等待当前任务完成", "busy": True}), 409
+        _FRAMES_BUSY.add(vid)
+        job_id = uuid.uuid4().hex[:12]
+    progress_update(job_id, type="video_frames", total=len(ts), done=0,
+                    phase="批量截帧", detail=f"{label} · 准备中", status="running",
+                    started_at=now())
+    ctrl = job_control(job_id)
+
+    def _run():
+        frames = []
+        try:
+            for i, t in enumerate(ts, 1):
+                if not ctrl.wait_if_paused():
+                    break
+                progress_update(job_id, done=i - 1, phase="批量截帧",
+                                detail=f"{label} · 正在截取 {_fmt_ts(t)}（{i}/{len(ts)}）")
+                img = _frame_at(path, t)
+                if img is None:
+                    continue
+                frames.append({"t": t, "width": img.width, "height": img.height,
+                               "image": "data:image/jpeg;base64," + _img_to_b64(img)})
+            stopped = ctrl.state().get("stopped")
+            result = {"frames": frames, "count": len(frames)}
+            progress_update(job_id, done=len(frames) if stopped else len(ts),
+                            phase="已停止" if stopped else "完成",
+                            detail=(f"已停止，已生成 {len(frames)} 帧" if stopped
+                                    else f"生成 {len(frames)}/{len(ts)} 帧"),
+                            status="stopped" if stopped else "done",
+                            result=result, finished_at=now())
+        except Exception as exc:
+            progress_update(job_id, status="error", phase="失败",
+                            detail=f"{type(exc).__name__}: {str(exc)[:120]}", finished_at=now())
+        finally:
+            job_control_drop(job_id)
+            with _FRAMES_BUSY_LOCK:
+                _FRAMES_BUSY.discard(vid)
+
+    threading.Thread(target=_run, daemon=True).start()
+    return jsonify({"ok": True, "job_id": job_id, "total": len(ts)})
 
 
 @app.route("/api/video/preview-dewatermark", methods=["POST"])
@@ -1726,6 +2131,10 @@ def creator_videos():
                     "uid": uid or raw[:60], "max": max_items})
 
 
+class _SkipHighCost(RuntimeError):
+    """批量截帧：按用户在抓取前的选择跳过该高消耗视频（记为已跳过，不算失败、不终止批量）。"""
+
+
 def _do_creator_batch(job_id: str, d: dict):
     """后台执行批量抓取，实时写进度到 PROGRESS[job_id]。
 
@@ -1833,12 +2242,27 @@ def _do_creator_batch(job_id: str, d: dict):
             quality = 0
         frame_mode = d.get("frame_mode", "count")  # count | interval
         frame_arg = d.get("frame_arg", 10)
+        # 高消耗视频（时长 ≥10 分钟）的批量策略：抓取前由用户在界面选择
+        #   "all"=全部下载；"selected"=只下载 high_cost_bvids 里勾选的；"none"=不下载（仅短视频）
+        # 兼容旧字段 allow_high_cost=true 视为 "all"；未传策略时默认 "none"（高消耗不下载）
+        hc_policy = str(d.get("high_cost_policy") or "").strip().lower()
+        if hc_policy not in ("all", "selected", "none"):
+            hc_policy = "all" if bool(d.get("allow_high_cost")) else "none"
+        hc_include = {str(x) for x in (d.get("high_cost_bvids") or [])}
         for vi, bv in enumerate(bvids, 1):
             if not _ctrl.wait_if_paused():
                 break
             progress_update(job_id, done=vi - 1, phase="下载并截帧", detail=f"({vi}/{total}) {bv}")
             info = vmap.get(bv, {})
             try:
+                if hc_policy != "all" and not (hc_policy == "selected" and str(bv) in hc_include):
+                    try:
+                        dur = float(info.get("duration") or 0)
+                    except (TypeError, ValueError):
+                        dur = 0.0
+                    if dur >= _RISK_DURATION_WARN_SEC:
+                        raise _SkipHighCost(
+                            f"时长约 {int(round(dur / 60))} 分钟的高消耗视频，按你的选择未下载")
                 raw = _download_video_for_item(info or {"bvid": bv}, quality=quality)
                 title = info.get("title") or bv
                 author = info.get("author") or ""
@@ -1906,6 +2330,11 @@ def _do_creator_batch(job_id: str, d: dict):
                 conn.close()
                 results.append({"bvid": bv, "ok": True, "title": title,
                                 "saved": saved, "quality": qn, "vid": vid})
+            except _SkipHighCost as exc:
+                results.append({"bvid": bv, "ok": False, "skipped": True,
+                                "title": info.get("title") or bv,
+                                "duration": info.get("duration") or 0,
+                                "reason": str(exc)[:100]})
             except Exception as exc:
                 results.append({"bvid": bv, "ok": False, "reason": str(exc)[:100]})
             # 处理完一个视频就立刻释放它的缓存，避免最后集中删除上百个文件时卡住收尾
@@ -1918,15 +2347,19 @@ def _do_creator_batch(job_id: str, d: dict):
                 break
 
     ok_n = sum(1 for r in results if r.get("ok"))
+    skipped_n = sum(1 for r in results if r.get("skipped"))
     stopped = _ctrl.state().get("stopped")
     result = {"ok": not stopped, "total": len(results), "success": ok_n,
-              "stopped": stopped, "cleaned": cleaned, "results": results}
+              "skipped": skipped_n, "stopped": stopped, "cleaned": cleaned,
+              "results": results}
     # 先把完成状态写出去（界面立即结束），再做兜底清理：
     # 避免最后一个文件删除/收尾被系统 I/O 卡住时任务一直停在 304/305。
     progress_update(job_id, done=len(results),
                     phase="已停止" if stopped else "完成",
                     detail=(f"用户停止，已处理 {len(results)}/{total}" if stopped
-                            else f"成功 {ok_n}/{total}" + (f" · 清理{cleaned}个缓存" if cleaned else "")),
+                            else f"成功 {ok_n}/{total}"
+                                 + (f" · 按选择跳过{skipped_n}个高消耗" if skipped_n else "")
+                                 + (f" · 清理{cleaned}个缓存" if cleaned else "")),
                     status="stopped" if stopped else "done",
                     result=result, finished_at=now())
     job_control_drop(job_id)
