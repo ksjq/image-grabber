@@ -15,6 +15,7 @@ import time
 
 COOKIE_NAME = "ig_auth"
 TOKEN_TTL = 7 * 86400
+SCOPES = ("gallery", "all")  # gallery=仅图片库（默认）；all=整个前端
 _ITER = 200_000
 _SECRET_CACHE = None
 
@@ -75,15 +76,39 @@ def is_enabled() -> bool:
     return bool(str(_load_cfg().get("web_password", "") or "").strip())
 
 
-def set_password(password: str) -> dict:
-    """设置/修改密码（PBKDF2 加盐哈希，不保存明文）。"""
+def get_scope() -> str:
+    """生效范围：gallery=仅图片库（默认）；all=整个前端。"""
+    s = str(_load_cfg().get("web_password_scope", "") or "").strip().lower()
+    return s if s in SCOPES else "gallery"
+
+
+def set_scope(scope: str) -> dict:
+    scope = str(scope or "").strip().lower()
+    if scope not in SCOPES:
+        return {"ok": False, "error": "生效范围无效"}
+    cfg = _load_cfg()
+    cfg["web_password_scope"] = scope
+    _save_cfg(cfg)
+    return {"ok": True, "scope": scope}
+
+
+def set_password(password: str, scope: str = None) -> dict:
+    """设置/修改密码（PBKDF2 加盐哈希，不保存明文）。scope 缺省保持原有或 gallery。"""
     password = str(password or "")
     if len(password) < 4:
         return {"ok": False, "error": "密码至少 4 位"}
+    if scope is not None:
+        scope = str(scope).strip().lower()
+        if scope not in SCOPES:
+            return {"ok": False, "error": "生效范围无效"}
     salt = os.urandom(16)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _ITER)
     cfg = _load_cfg()
     cfg["web_password"] = f"pbkdf2${_ITER}${salt.hex()}${dk.hex()}"
+    if scope is not None:
+        cfg["web_password_scope"] = scope
+    elif str(cfg.get("web_password_scope", "") or "").strip().lower() not in SCOPES:
+        cfg["web_password_scope"] = "gallery"
     _save_cfg(cfg)
     return {"ok": True}
 
@@ -91,6 +116,7 @@ def set_password(password: str) -> dict:
 def clear_password() -> dict:
     cfg = _load_cfg()
     cfg["web_password"] = ""
+    cfg["web_password_scope"] = ""
     _save_cfg(cfg)
     return {"ok": True}
 

@@ -532,10 +532,16 @@ def run_task_worker(task_id: int, run_id: int) -> None:
 
 
 # ---------------------------------------------------------------- 前端访问密码（可选）
-# 在 api_keys.json 设置 web_password 后启用：未登录时页面跳 /login，API 返回 401。
+# 在 api_keys.json 设置 web_password 后启用：
+#   scope=gallery（默认）：只保护图片库（/media/* 与 /api/images/*，作者筛选 /api/images/authors 除外）
+#   scope=all：整个前端（未登录页面跳 /login、API 401）
 # 未设置密码时完全不拦截（保持原有免密行为）。
 
-_PUBLIC_PATHS = ("/login", "/api/auth/", "/static/", "/favicon.ico")
+_PUBLIC_PATHS = ("/login", "/api/auth/", "/static/", "/favicon.ico", "/api/images/authors")
+
+
+def _gallery_protected(path: str) -> bool:
+    return path.startswith("/media/") or path == "/api/images" or path.startswith("/api/images/")
 
 
 @app.before_request
@@ -546,6 +552,8 @@ def _web_auth_gate():
     if p.startswith(_PUBLIC_PATHS):
         return None
     if web_auth.check_token(request.cookies.get(web_auth.COOKIE_NAME, "")):
+        return None
+    if web_auth.get_scope() == "gallery" and not _gallery_protected(p):
         return None
     if p.startswith("/api/"):
         return jsonify({"error": "需要访问密码", "need_login": True}), 401
@@ -565,8 +573,9 @@ def login_page():
 @app.route("/api/auth/status")
 def api_auth_status():
     enabled = web_auth.is_enabled()
+    scope = web_auth.get_scope() if enabled else "gallery"
     authed = (not enabled) or web_auth.check_token(request.cookies.get(web_auth.COOKIE_NAME, ""))
-    return jsonify({"enabled": enabled, "authed": authed})
+    return jsonify({"enabled": enabled, "scope": scope, "authed": authed})
 
 
 def _set_auth_cookie(resp):
@@ -595,23 +604,34 @@ def api_auth_logout():
 
 @app.route("/api/auth/set", methods=["POST"])
 def api_auth_set():
-    """设置/清除访问密码：已设置时需已登录（有效 Cookie）或提供当前密码。"""
+    """设置/修改访问密码与生效范围；已启用时需已登录（有效 Cookie）或提供当前密码。
+
+    body: {password: 新密码(至少4位; 留空=清除密码, 或已启用且带 scope 时仅改范围),
+           scope: "gallery"|"all"（可选）, current: 当前密码（可选）}
+    """
     d = request.get_json(force=True) or {}
     new = str(d.get("password", "") or "")
     cur = str(d.get("current", "") or "")
-    if web_auth.is_enabled():
+    scope = str(d.get("scope", "") or "").strip().lower()
+    if scope and scope not in web_auth.SCOPES:
+        return jsonify({"error": "生效范围无效"}), 400
+    enabled = web_auth.is_enabled()
+    if enabled:
         tok_ok = web_auth.check_token(request.cookies.get(web_auth.COOKIE_NAME, ""))
         if not tok_ok and not web_auth.verify_password(cur):
             return jsonify({"error": "需要先登录或输入当前密码"}), 403
     if new == "":
+        if enabled and scope:
+            web_auth.set_scope(scope)
+            return jsonify({"ok": True, "enabled": True, "scope": scope})
         web_auth.clear_password()
-        resp = jsonify({"ok": True, "enabled": False})
+        resp = jsonify({"ok": True, "enabled": False, "scope": "gallery"})
         resp.delete_cookie(web_auth.COOKIE_NAME, path="/")
         return resp
-    r = web_auth.set_password(new)
+    r = web_auth.set_password(new, scope or None)
     if not r.get("ok"):
         return jsonify({"error": r.get("error", "设置失败")}), 400
-    return _set_auth_cookie(jsonify({"ok": True, "enabled": True}))
+    return _set_auth_cookie(jsonify({"ok": True, "enabled": True, "scope": web_auth.get_scope()}))
 
 
 # ---------------------------------------------------------------- 页面/静态

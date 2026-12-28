@@ -5,13 +5,20 @@ const state = {
   tasks: [], images: [], runs: [], authors: [],
   selected: new Set(), view: 'dashboard', pollTimer: null,
 };
+// 前端访问密码状态（由 /api/auth/status 初始化）
+const authState = { enabled: false, scope: 'gallery', authed: true };
 
 async function api(url, opts = {}) {
   const r = await fetch(url, opts);
   let data;
   try { data = await r.json(); } catch { data = {}; }
   if (r.status === 401 && data.need_login) {
-    location.href = '/login';
+    authState.authed = false;
+    if (authState.scope === 'gallery') {
+      if (state.view === 'images') loadImages();  // 切到图片库的锁定界面
+    } else {
+      location.href = '/login';
+    }
     throw new Error('需要访问密码');
   }
   if (!r.ok) { toast(data.error || '请求失败'); throw new Error(data.error || 'error'); }
@@ -427,7 +434,40 @@ async function delTask(id) {
 }
 
 // ---------- 图片 ----------
+function showGalleryLock() {
+  $('#galleryLock').classList.remove('hidden');
+  $('#imagesBody').classList.add('hidden');
+}
+function hideGalleryLock() {
+  $('#galleryLock').classList.add('hidden');
+  $('#imagesBody').classList.remove('hidden');
+}
+async function unlockGallery() {
+  const pw = $('#galleryPw').value;
+  const err = $('#galleryPwErr');
+  if (!pw) { err.textContent = '请输入访问密码'; return; }
+  err.textContent = '';
+  try {
+    const r = await fetch('/api/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: pw })
+    });
+    let d = {}; try { d = await r.json(); } catch (e) {}
+    if (!r.ok) { err.textContent = d.error || '密码错误'; return; }
+    authState.authed = true;
+    $('#galleryPw').value = '';
+    hideGalleryLock();
+    await loadImages();
+    toast('图片库已解锁');
+  } catch (e) { err.textContent = '请求失败，请确认服务仍在运行'; }
+}
+
 async function loadImages() {
+  if (authState.enabled && !authState.authed) {
+    showGalleryLock();
+    return;
+  }
+  hideGalleryLock();
   const params = new URLSearchParams();
   if ($('#imgSearch').value) params.set('q', $('#imgSearch').value);
   if ($('#imgAuthor').value) params.set('author', $('#imgAuthor').value);
@@ -1496,35 +1536,95 @@ $('#browserBannerExit').addEventListener('click', async () => {
 });
 
 // ---------- 前端访问密码（可选） ----------
-async function initAuth() {
+function updateAuthUI() {
   const btn = $('#authBtn');
   if (!btn) return;
-  let s = {};
-  try { s = await api('/api/auth/status'); } catch (e) { return; }
-  if (s.enabled) {
-    btn.textContent = '🔒 锁定';
-    btn.title = '锁定图片库（退出当前登录，下次打开需重新输入密码）';
+  if (authState.enabled) {
+    btn.textContent = authState.scope === 'all' ? '🔐 密码·整个前端' : '🔐 密码·仅图片库';
+    btn.title = '访问密码已启用（点击设置/修改生效范围或清除）';
   } else {
     btn.textContent = '🔑 设置密码';
-    btn.title = '给图片库前端设置访问密码（未设置时免密访问）';
+    btn.title = '给前端设置访问密码（默认只保护图片库）';
   }
-  btn.onclick = async () => {
-    if (s.enabled) {
-      if (!confirm('锁定图片库？\n锁定后再次打开前端需要输入访问密码。')) return;
-      try { await api('/api/auth/logout', jsonOpts('POST', {})); } catch (e) {}
-      location.href = '/login';
-      return;
-    }
-    const pw = prompt('设置图片库访问密码（至少 4 位；留空或取消则不变）：\n设置后打开前端需输入密码，图库图片与接口也会一并受保护。');
-    if (pw === null) return;
-    if (pw.length < 4) return toast('密码至少 4 位');
-    try {
-      await api('/api/auth/set', jsonOpts('POST', { password: pw }));
-      toast('已开启访问密码（当前浏览器保持登录，下次打开需输入）');
-      initAuth();
-    } catch (e) {}
-  };
 }
+
+function openAuthModal() {
+  $('#authScope').value = authState.scope || 'gallery';
+  $('#authNewPw').value = '';
+  $('#authCurPw').value = '';
+  const en = authState.enabled;
+  $('#authPwLabel').textContent = en ? '新密码（留空 = 不改密码）' : '新密码（至少 4 位）';
+  $('#authStateHint').textContent = en
+    ? '当前已启用密码：留空新密码可只修改生效范围；修改密码请填新密码；清除请点左下角「清除密码」。'
+    : '当前未启用密码：填写新密码并保存即可启用（默认只保护图片库，图片文件与图片接口需密码）。';
+  $('#authClearBtn').classList.toggle('hidden', !en);
+  $('#authLockBtn').classList.toggle('hidden', !en);
+  $('#authModal').classList.remove('hidden');
+  setTimeout(() => $('#authNewPw').focus(), 30);
+}
+
+async function lockAuth() {
+  try { await api('/api/auth/logout', jsonOpts('POST', {})); } catch (e) {}
+  authState.authed = false;
+  $('#authModal').classList.add('hidden');
+  if (authState.scope === 'all') { location.href = '/login'; return; }
+  toast('已锁定，查看图片库需重新输入密码');
+  if (state.view === 'images') loadImages();
+  updateAuthUI();
+}
+
+async function saveAuthSettings() {
+  const scope = $('#authScope').value;
+  const pw = $('#authNewPw').value;
+  const cur = $('#authCurPw').value;
+  if (!authState.enabled && pw.length < 4) return toast('请输入至少 4 位密码');
+  if (pw && pw.length < 4) return toast('密码至少 4 位');
+  try {
+    const d = await api('/api/auth/set', jsonOpts('POST', { password: pw, scope, current: cur }));
+    authState.enabled = !!d.enabled;
+    authState.scope = d.scope || scope;
+    authState.authed = true;
+    $('#authModal').classList.add('hidden');
+    const scopeName = authState.scope === 'all' ? '整个前端' : '仅图片库';
+    toast(authState.enabled ? `访问密码已保存（生效范围：${scopeName}）` : '访问密码已清除');
+    updateAuthUI();
+    if (state.view === 'images') loadImages();
+  } catch (e) {}
+}
+
+async function clearAuthPassword() {
+  if (!confirm('确定清除访问密码？清除后图片库恢复免密访问。')) return;
+  try {
+    await api('/api/auth/set', jsonOpts('POST', { password: '' }));
+    authState.enabled = false;
+    authState.scope = 'gallery';
+    authState.authed = true;
+    $('#authModal').classList.add('hidden');
+    toast('访问密码已清除');
+    updateAuthUI();
+    if (state.view === 'images') loadImages();
+  } catch (e) {}
+}
+
+async function initAuth() {
+  const btn = $('#authBtn');
+  if (btn) btn.onclick = openAuthModal;
+  try {
+    const s = await api('/api/auth/status');
+    authState.enabled = !!s.enabled;
+    authState.scope = s.scope || 'gallery';
+    authState.authed = s.authed !== false;
+  } catch (e) { return; }
+  updateAuthUI();
+  if (state.view === 'images') loadImages();
+}
+
+// ---------- 访问密码弹窗事件 ----------
+$('#authSaveBtn').addEventListener('click', saveAuthSettings);
+$('#authClearBtn').addEventListener('click', clearAuthPassword);
+$('#authLockBtn').addEventListener('click', lockAuth);
+$('#galleryUnlockBtn').addEventListener('click', unlockGallery);
+$('#galleryPw').addEventListener('keydown', (e) => { if (e.key === 'Enter') unlockGallery(); });
 
 // ---------- P站 PID 搜索事件 ----------
 $('#pixivSearchBtn').addEventListener('click', searchPixiv);
